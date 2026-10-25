@@ -12,9 +12,9 @@ import threading
 import re
 import os
 import sys
-import getpass
 import socket
 import struct
+import ctypes
 from logic_core import generate_commands
 import csv
 import json
@@ -60,6 +60,46 @@ def _lookup_pid_from_port(port):
         pass
     return None
 
+class _UNICODE_STRING(ctypes.Structure):
+    _fields_ = [('Length', ctypes.c_ushort), ('MaximumLength', ctypes.c_ushort), ('Buffer', ctypes.c_void_p)]
+
+class _SYSTEM_PROCESS_INFORMATION(ctypes.Structure):
+    _fields_ = [('NextEntryOffset', ctypes.c_ulong), ('NumberOfThreads', ctypes.c_ulong),
+                ('Reserved1', ctypes.c_byte * 48), ('ImageName', _UNICODE_STRING),
+                ('BasePriority', ctypes.c_long), ('UniqueProcessId', ctypes.c_void_p),
+                ('InheritedFromUniqueProcessId', ctypes.c_void_p), ('HandleCount', ctypes.c_ulong),
+                ('SessionId', ctypes.c_ulong)]
+
+def _session_id_from_pid(pid):
+    """Lấy Session ID (phiên RDP) của tiến trình pid.
+    ProcessIdToSessionId cần quyền mở process -> THẤT BẠI với trình duyệt của user Windows khác
+    (server chạy bằng tài khoản thường). Khi đó đọc SessionId từ bảng tiến trình hệ thống
+    (NtQuerySystemInformation, giống Task Manager) - không cần quyền admin."""
+    from ctypes import wintypes
+    sess = wintypes.DWORD()
+    if ctypes.windll.kernel32.ProcessIdToSessionId(pid, ctypes.byref(sess)):
+        return sess.value
+    size = 1 << 20
+    for _ in range(6):
+        buf = ctypes.create_string_buffer(size)
+        ret_len = ctypes.c_ulong(0)
+        # SystemProcessInformation = 5
+        status = ctypes.windll.ntdll.NtQuerySystemInformation(5, buf, size, ctypes.byref(ret_len)) & 0xFFFFFFFF
+        if status == 0xC0000004:  # STATUS_INFO_LENGTH_MISMATCH -> buffer nhỏ, cấp lại
+            size = max(size * 2, ret_len.value + 65536)
+            continue
+        if status != 0:
+            return None
+        offset = 0
+        while True:
+            entry = _SYSTEM_PROCESS_INFORMATION.from_buffer(buf, offset)
+            if (entry.UniqueProcessId or 0) == pid:
+                return entry.SessionId
+            if not entry.NextEntryOffset:
+                return None
+            offset += entry.NextEntryOffset
+    return None
+
 def get_rdp_user_from_port(port):
     """Lấy tên Windows RDP Username của phiên đang mở trình duyệt kết nối vào cổng port"""
     if os.name != 'nt' or not port:
@@ -68,15 +108,14 @@ def get_rdp_user_from_port(port):
         pid = _lookup_pid_from_port(port)
         if not pid:
             return None
-        import ctypes
         from ctypes import wintypes
-        sess = wintypes.DWORD()
-        if ctypes.windll.kernel32.ProcessIdToSessionId(pid, ctypes.byref(sess)) == 0:
+        sess_id = _session_id_from_pid(pid)
+        if sess_id is None:
             return None
         buf = ctypes.c_wchar_p()
         bytes_ret = wintypes.DWORD()
         # WTSUserName = 5
-        res = ctypes.windll.wtsapi32.WTSQuerySessionInformationW(0, sess.value, 5, ctypes.byref(buf), ctypes.byref(bytes_ret))
+        res = ctypes.windll.wtsapi32.WTSQuerySessionInformationW(0, sess_id, 5, ctypes.byref(buf), ctypes.byref(bytes_ret))
         if res and buf.value:
             username = buf.value
             ctypes.windll.wtsapi32.WTSFreeMemory(buf)
@@ -90,7 +129,7 @@ def get_action_username(current_web_user=None):
     """
     Tự động xác định tên người dùng thực hiện:
     1. Ưu tiên lấy User Windows của phiên RDP thực tế (qua session / socket client port)
-    2. Fallback sang User Windows của tiến trình Server (%USERNAME% / getpass)
+    2. Không dò được (truy cập từ máy khác) -> ghi IP client thay vì %USERNAME% của server
     3. Kết hợp với User Web (nếu có đăng nhập): 'admin (Win: laitrongkien)'
     """
     win_user = ""
@@ -111,23 +150,23 @@ def get_action_username(current_web_user=None):
         except Exception:
             pass
 
+    # Không dò được phiên RDP (vd truy cập từ máy khác qua mạng): KHÔNG lấy %USERNAME% của tiến trình
+    # server nữa vì sẽ gán nhầm thao tác của mọi người cho user đang chạy server -> ghi IP client để truy vết.
+    client_ip = ""
     if not win_user:
         try:
-            win_user = os.environ.get('USERNAME') or os.environ.get('USER') or getpass.getuser() or ""
+            client_ip = request.remote_addr or ""
         except Exception:
-            win_user = os.environ.get('USERNAME') or ""
+            pass
 
     web_user = ""
     if current_web_user and getattr(current_web_user, 'is_authenticated', False):
         web_user = getattr(current_web_user, 'username', '')
 
-    if web_user and win_user:
-        return f"{web_user} (Win: {win_user})"
-    elif win_user:
-        return f"Win: {win_user}"
-    elif web_user:
-        return web_user
-    return "Unknown"
+    who = f"Win: {win_user}" if win_user else (f"IP: {client_ip}" if client_ip else "")
+    if web_user and who:
+        return f"{web_user} ({who})"
+    return web_user or who or "Unknown"
 
 # --- CẤU HÌNH CƠ BẢN ---
 def resource_path(relative_path):
@@ -276,80 +315,98 @@ class A2PHistory(db.Model):
 def load_user(user_id):
     return db.session.get(User, int(user_id))
 
-@app.route('/history')
-@login_required
-def view_history():
-    search_query = request.args.get('q', '').strip()
-    start_date_str = request.args.get('start_date', '')
-    end_date_str = request.args.get('end_date', '')
-    page = request.args.get('page', 1, type=int)
-    per_page = 50
+# Loại công việc được nhận diện qua tiền tố nội dung log:
+#   [A2P] ...        -> Chặn A2P
+#   [UCTT ...] ...   -> Ứng cứu 11x
+#   [Route ...] / còn lại -> Định tuyến (log cũ không có tiền tố, hoặc "[Đẩy RIÊNG: ...]")
+HISTORY_TYPES = {'route': 'Định tuyến', '11x': 'Ứng cứu 11x', 'a2p': 'Chặn A2P'}
 
-    # Khởi tạo query gốc
+def history_log_type(commands):
+    text = commands or ''
+    if text.startswith('[A2P]'):
+        return 'a2p'
+    if text.startswith('[UCTT'):
+        return '11x'
+    return 'route'
+
+def _history_filter_args():
+    log_type = request.args.get('type', '').strip().lower()
+    return {
+        'q': request.args.get('q', '').strip(),
+        'start_date': request.args.get('start_date', ''),
+        'end_date': request.args.get('end_date', ''),
+        'type': log_type if log_type in HISTORY_TYPES else '',
+    }
+
+def _build_history_query(args):
     query = ActionLog.query
 
     # 1. Lọc theo từ khóa (nếu có)
-    if search_query:
+    if args['q']:
         query = query.filter(
-            ActionLog.username.contains(search_query) | 
-            ActionLog.commands.contains(search_query)
+            ActionLog.username.contains(args['q']) |
+            ActionLog.commands.contains(args['q'])
         )
-    
+
     # 2. Lọc theo Từ ngày (nếu có)
-    if start_date_str:
+    if args['start_date']:
         try:
-            start_date = datetime.strptime(start_date_str, '%Y-%m-%d')
+            start_date = datetime.strptime(args['start_date'], '%Y-%m-%d')
             query = query.filter(ActionLog.timestamp >= start_date)
-        except: pass
+        except ValueError: pass
 
     # 3. Lọc theo Đến ngày (nếu có)
-    if end_date_str:
+    if args['end_date']:
         try:
             # Cộng thêm 1 ngày rồi trừ đi 1 giây để lấy trọn vẹn đến 23:59:59 của ngày đó
-            end_date = datetime.strptime(end_date_str, '%Y-%m-%d') + timedelta(days=1, seconds=-1)
+            end_date = datetime.strptime(args['end_date'], '%Y-%m-%d') + timedelta(days=1, seconds=-1)
             query = query.filter(ActionLog.timestamp <= end_date)
-        except: pass
+        except ValueError: pass
+
+    # 4. Lọc theo loại công việc (nếu có)
+    is_a2p = ActionLog.commands.startswith('[A2P]', autoescape=True)
+    is_11x = ActionLog.commands.startswith('[UCTT', autoescape=True)
+    if args['type'] == 'a2p':
+        query = query.filter(is_a2p)
+    elif args['type'] == '11x':
+        query = query.filter(is_11x)
+    elif args['type'] == 'route':
+        query = query.filter(~is_a2p, ~is_11x)
+
+    return query
+
+@app.route('/history')
+@login_required
+def view_history():
+    args = _history_filter_args()
+    page = request.args.get('page', 1, type=int)
+    per_page = 50
 
     # Phân trang kết quả
-    pagination = query.order_by(ActionLog.timestamp.desc()).paginate(page=page, per_page=per_page, error_out=False)
+    pagination = _build_history_query(args).order_by(ActionLog.timestamp.desc()).paginate(page=page, per_page=per_page, error_out=False)
     
     return render_template('history.html', pagination=pagination, user=current_user, 
-                           search_query=search_query, start_date=start_date_str, end_date=end_date_str)
+                           search_query=args['q'], start_date=args['start_date'], end_date=args['end_date'],
+                           log_type=args['type'], history_types=HISTORY_TYPES, history_log_type=history_log_type)
 
 @app.route('/export-history')
 @login_required
 def export_history():
-    # Copy nguyên block lấy điều kiện từ hàm view_history xuống
-    search_query = request.args.get('q', '').strip()
-    start_date_str = request.args.get('start_date', '')
-    end_date_str = request.args.get('end_date', '')
-    
-    query = ActionLog.query
-    if search_query:
-        query = query.filter(ActionLog.username.contains(search_query) | ActionLog.commands.contains(search_query))
-    if start_date_str:
-        try:
-            start_date = datetime.strptime(start_date_str, '%Y-%m-%d')
-            query = query.filter(ActionLog.timestamp >= start_date)
-        except: pass
-    if end_date_str:
-        try:
-            end_date = datetime.strptime(end_date_str, '%Y-%m-%d') + timedelta(days=1, seconds=-1)
-            query = query.filter(ActionLog.timestamp <= end_date)
-        except: pass
+    args = _history_filter_args()
 
     # Lấy toàn bộ data sau khi lọc (không phân trang)
-    logs = query.order_by(ActionLog.timestamp.desc()).all()
+    logs = _build_history_query(args).order_by(ActionLog.timestamp.desc()).all()
 
     def generate():
         data = StringIO()
         writer = csv.writer(data)
-        writer.writerow(['Thời gian', 'Người thực hiện', 'Nội dung thao tác'])
+        writer.writerow(['Thời gian', 'Người thực hiện', 'Loại công việc', 'Nội dung thao tác'])
         yield data.getvalue().encode('utf-8-sig') 
         data.seek(0); data.truncate(0)
         
         for log in logs:
-            writer.writerow([log.timestamp.strftime('%Y-%m-%d %H:%M:%S'), log.username, log.commands])
+            writer.writerow([log.timestamp.strftime('%Y-%m-%d %H:%M:%S'), log.username,
+                             HISTORY_TYPES[history_log_type(log.commands)], log.commands])
             yield data.getvalue().encode('utf-8-sig')
             data.seek(0); data.truncate(0)
 
@@ -473,9 +530,8 @@ def detect_rdp_user():
 # --- CONTEXT PROCESSOR: TRUYỀN WIN USER RA MỌI TEMPLATE ---
 @app.context_processor
 def inject_user_context():
+    # Không fallback sang %USERNAME% của server: sẽ hiển thị sai tên với user RDP khác.
     win_user = session.get('win_rdp_user', '') if session else ''
-    if not win_user:
-        win_user = os.environ.get('USERNAME') or ''
     return dict(win_rdp_user=win_user)
 
 # --- MIDDLEWARE: CHẶN USER CHƯA ĐỔI PASS ---
@@ -703,9 +759,9 @@ def handle_execute_config(data):
     target_nodes = [n for n in (data.get('target_nodes') or ['TSSE2C', 'TSSE2D']) if n in ('TSSE2C', 'TSSE2D')]
     if not target_nodes:
         target_nodes = ['TSSE2C', 'TSSE2D']
-    # Đẩy riêng 1 node -> ghi rõ phạm vi vào audit log
-    if len(target_nodes) < 2:
-        log_content = f"[Đẩy RIÊNG: {', '.join(target_nodes)}]\n" + log_content
+    # Ghi rõ node đích vào audit log: [Route TSSE2C], [Route TSSE2D] hoặc [Route TSSE2C/2D]
+    node_tag = 'TSSE2C/2D' if len(target_nodes) == 2 else target_nodes[0]
+    log_content = f"[Route {node_tag}]\n" + log_content
 
     _prune_route_jobs()
     stop_ev = threading.Event()
@@ -1699,7 +1755,11 @@ def run_a2p_fetch_task(sid, stop_ev):
         _a2p_log(sid, f"\n📊 KẾT QUẢ: Tìm thấy {len(numbers)} số đang chặn trên Node.\n", 'success')
 
         # In chi tiết danh sách ra console (giống _print_bulk_log của desktop)
-        if numbers:
+        # Danh sách dài (hàng nghìn số) đã hiện ở bảng bên trái; in hết vào console sẽ
+        # đẩy log lệnh/output thực thi đi mất nên chỉ in khi ngắn.
+        if len(numbers) > 100:
+            _a2p_log(sid, f"(Danh sách {len(numbers)} số xem ở bảng bên trái, không in vào console.)\n", 'raw')
+        elif numbers:
             _a2p_log(sid, "-" * 40 + "\nCHI TIẾT DANH SÁCH TỪ NODE:\n", 'raw')
             _a2p_log(sid, "\n".join(f"NAT  {n:<12}  RESTRICT" for n in numbers) + "\n", 'success')
             _a2p_log(sid, "-" * 40 + "\n", 'raw')
@@ -1939,7 +1999,12 @@ def handle_a2p_execute(data):
                                f"XÓA: {', '.join(final_del) or '(không)'}\n" + "\n".join(commands))
                 db.session.add(ActionLog(username=user_action, commands=log_content))
                 db.session.commit()
-        _emit_route_job_event(job_id, 'a2p_finished', {'ok': ok})
+        _emit_route_job_event(job_id, 'a2p_finished', {
+            'ok': ok,
+            'added': final_add if ok else [],
+            'deleted': final_del if ok else [],
+            'cmd_count': len(commands),
+        })
 
     socketio.start_background_task(run_wrapper)
 

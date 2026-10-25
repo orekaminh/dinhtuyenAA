@@ -60,6 +60,29 @@
             max-height: 95px;
             overflow-y: auto;
         }
+        /* .pro-card mặc định flex-shrink:0 -> card bảng phải co lại để vùng cuộn hoạt động */
+        .history-table-card {
+            flex: 1 1 auto;
+            min-height: 0;
+        }
+        .type-select {
+            height: 34px;
+            font-size: 12px;
+            width: auto;
+            min-width: 150px;
+        }
+        .log-type-badge {
+            display: inline-block;
+            font-size: 10.5px;
+            font-weight: 700;
+            padding: 2px 8px;
+            border-radius: 10px;
+            margin-top: 4px;
+            border: 1px solid transparent;
+        }
+        .log-type-badge.route { color: #1d4ed8; background: #eff6ff; border-color: #bfdbfe; }
+        .log-type-badge.t11x  { color: #b45309; background: #fffbeb; border-color: #fde68a; }
+        .log-type-badge.a2p   { color: #b91c1c; background: #fef2f2; border-color: #fecaca; }
     </style>
 </head>
 <body>
@@ -91,7 +114,7 @@
                     <button type="button" class="date-preset-btn" onclick="applyDatePreset('all')">Tất cả</button>
                 </div>
 
-                <a href="{{ url_for('export_history', q=search_query, start_date=start_date, end_date=end_date) }}" class="btn btn-sm btn-success fw-bold text-nowrap d-inline-flex align-items-center gap-1" style="height: 30px; padding: 0 12px; font-size: 12px;">
+                <a href="{{ url_for('export_history', q=search_query, start_date=start_date, end_date=end_date, type=log_type) }}" class="btn btn-sm btn-success fw-bold text-nowrap d-inline-flex align-items-center gap-1" style="height: 30px; padding: 0 12px; font-size: 12px;">
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                     <span>Xuất CSV</span>
                 </a>
@@ -123,6 +146,14 @@
                         <input id="endDateInput" type="date" name="end_date" value="{{ end_date }}" title="Chọn ngày kết thúc">
                     </div>
 
+                    <!-- Loại công việc -->
+                    <select id="typeSelect" name="type" class="form-select type-select" title="Lọc theo loại công việc" onchange="this.form.submit()">
+                        <option value="" {% if not log_type %}selected{% endif %}>Tất cả loại công việc</option>
+                        {% for key, label in history_types.items() %}
+                        <option value="{{ key }}" {% if log_type == key %}selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+
                     <!-- Search Input -->
                     <div class="input-editor-wrapper flex-grow-1" style="max-width: 420px;">
                         <input id="searchInput" class="code-textarea py-1 px-3" style="font-family: var(--font-sans); height: 34px; font-size: 12px;" type="search" name="q" 
@@ -135,7 +166,7 @@
                         <span>Lọc Database</span>
                     </button>
                     
-                    {% if search_query or start_date or end_date %}
+                    {% if search_query or start_date or end_date or log_type %}
                         <a href="{{ url_for('view_history') }}" class="btn btn-outline-secondary text-nowrap d-inline-flex align-items-center gap-1" style="height: 34px; padding: 0 12px; font-size: 12px;">
                             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>
                             <span>Đặt lại</span>
@@ -147,7 +178,7 @@
     </div>
 
     <!-- BẢNG AUDIT LOG -->
-    <div class="pro-card flex-grow-1 mb-2 d-flex flex-column" style="min-height: 0;">
+    <div class="pro-card history-table-card mb-2 d-flex flex-column">
         <div class="history-wrap-scroll p-0">
             <table class="history-table">
                 <thead>
@@ -160,9 +191,11 @@
                 </thead>
                 <tbody id="historyBody">
                     {% for log in pagination.items %}
+                    {% set t = history_log_type(log.commands) %}
                     <tr>
                         <td class="text-muted" style="font-size: 12px; font-family: var(--font-mono); font-weight: 600; text-align: center; white-space: nowrap;">
-                            {{ log.timestamp.strftime('%d/%m/%Y %H:%M:%S') }}
+                            {{ log.timestamp.strftime('%d/%m/%Y %H:%M:%S') }}<br>
+                            <span class="log-type-badge {{ 't11x' if t == '11x' else t }}" style="font-family: var(--font-sans);">{{ history_types[t] }}</span>
                         </td>
                         <td style="text-align: center;">
                             <span class="badge-status ok d-inline-flex align-items-center gap-1" style="font-size: 11.5px;">
@@ -198,7 +231,7 @@
             <nav>
                 <ul class="pagination pagination-sm mb-0">
                     <li class="page-item {% if not pagination.has_prev %}disabled{% endif %}">
-                        <a class="page-link" href="{{ url_for('view_history', page=pagination.prev_num, q=search_query, start_date=start_date, end_date=end_date) }}">« Trước</a>
+                        <a class="page-link" href="{{ url_for('view_history', page=pagination.prev_num, q=search_query, start_date=start_date, end_date=end_date, type=log_type) }}">« Trước</a>
                     </li>
                     
                     {% for page_num in pagination.iter_pages(left_edge=1, right_edge=1, left_current=2, right_current=2) %}
@@ -206,7 +239,7 @@
                             {% if pagination.page == page_num %}
                                 <li class="page-item active"><span class="page-link">{{ page_num }}</span></li>
                             {% else %}
-                                <li class="page-item"><a class="page-link" href="{{ url_for('view_history', page=page_num, q=search_query, start_date=start_date, end_date=end_date) }}">{{ page_num }}</a></li>
+                                <li class="page-item"><a class="page-link" href="{{ url_for('view_history', page=page_num, q=search_query, start_date=start_date, end_date=end_date, type=log_type) }}">{{ page_num }}</a></li>
                             {% endif %}
                         {% else %}
                             <li class="page-item disabled"><span class="page-link">...</span></li>
@@ -214,7 +247,7 @@
                     {% endfor %}
                     
                     <li class="page-item {% if not pagination.has_next %}disabled{% endif %}">
-                        <a class="page-link" href="{{ url_for('view_history', page=pagination.next_num, q=search_query, start_date=start_date, end_date=end_date) }}">Sau »</a>
+                        <a class="page-link" href="{{ url_for('view_history', page=pagination.next_num, q=search_query, start_date=start_date, end_date=end_date, type=log_type) }}">Sau »</a>
                     </li>
                 </ul>
             </nav>

@@ -68,6 +68,15 @@
         #ctxMenu .ctx-item:hover { background: #f1f5f9; color: #0284c7; }
         #ctxMenu .ctx-sep { height: 1px; background: #e2e8f0; margin: 4px 0; }
 
+        /* Cột console phải bị khống chế chiều cao (giống index/uctt) để logA tự cuộn,
+           nếu không console dài ra quá khung nhìn và phần log mới nằm khuất phía dưới. */
+        .log-container {
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+            min-height: 0;
+        }
+
         .a2p-task-body {
             flex: 1;
             min-height: 0;
@@ -553,8 +562,10 @@
     });
 
     // --- FETCH ---
-    function fetchData() {
-        clearLog();
+    function fetchData(keepLog) {
+        // Quét lại sau khi chặn/gỡ: giữ nguyên log thực thi để người dùng xem lệnh + output
+        if (keepLog) a2pAppendLog('---------- QUÉT LẠI DANH SÁCH SAU KHI THỰC THI ----------');
+        else clearLog();
         lastAdded = [];
         activeA2pJobId = createA2pJobId();
         activeA2pJobSeq = 0;
@@ -823,7 +834,17 @@
         activeA2pJobId = null;
         activeA2pJobType = null;
         if (data.ok) {
-            showAlert('Đã hoàn tất thực thi chặn/gỡ! Hệ thống đang quét lại danh sách...', {
+            var added = data.added || [], deleted = data.deleted || [];
+            var fmtList = function(arr) {
+                return arr.slice(0, 10).join(', ') + (arr.length > 10 ? ' ... (+' + (arr.length - 10) + ')' : '');
+            };
+            var summary = 'Đã chạy ' + (data.cmd_count || 0) + ' lệnh trên TSSN2D.\n' +
+                          '• THÊM chặn: ' + added.length + ' số' + (added.length ? ' (' + fmtList(added) + ')' : '') + '\n' +
+                          '• GỠ chặn: ' + deleted.length + ' số' + (deleted.length ? ' (' + fmtList(deleted) + ')' : '') + '\n\n' +
+                          'Chi tiết lệnh + output xem ở SSH Console (phía trên dòng "QUÉT LẠI DANH SÁCH").\n' +
+                          'Hệ thống đang quét lại danh sách...';
+            a2pAppendLog('KẾT QUẢ THỰC THI: THÊM ' + added.length + ' số, GỠ ' + deleted.length + ' số.');
+            showAlert(summary, {
                 title: 'Thực thi thành công',
                 type: 'success'
             });
@@ -832,7 +853,7 @@
             document.getElementById('search').value = '';
             planAdd = []; planDel = []; selectedNums = new Set(); anchorNum = null;
             sessionStorage.removeItem(A2P_STATE_KEY);
-            fetchData();
+            fetchData(true);
         } else {
             showAlert('Thực thi thất bại hoặc bị dừng. Vui lòng xem console.', {
                 title: 'Thực thi thất bại',
