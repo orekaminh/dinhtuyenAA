@@ -1560,15 +1560,22 @@ def _a2p_normalize_pair(num):
         return []
     return [n]
 
+A2P_NUM_NOISE_RE = re.compile(r"[\s.\-()​‌‍⁠﻿]+")
+
 def _a2p_parse_input(text):
     """Lọc số hợp lệ + chuẩn hóa + mở rộng theo cặp {N, 84N}.
-    Bỏ dòng trống, bỏ dòng #, chỉ nhận chuỗi toàn số."""
+    Bỏ dòng trống, bỏ dòng #. Mỗi dòng có thể chứa nhiều số cách nhau bởi , ; tab.
+    Tự bỏ '+', khoảng trắng, dấu chấm/gạch/ngoặc và ký tự ẩn (copy từ Excel/Zalo)
+    trước khi kiểm tra toàn số -> '+84 912.345.678' vẫn ra 912345678."""
     out = set()
     for l in (text or "").splitlines():
         s = l.strip()
-        if not s or s.startswith("#") or not s.isdigit():
+        if not s or s.startswith("#"):
             continue
-        out.update(_a2p_normalize_pair(s))
+        for tok in re.split(r"[,;\t]+", s):
+            tok = A2P_NUM_NOISE_RE.sub("", tok).lstrip("+")
+            if tok.isdigit():
+                out.update(_a2p_normalize_pair(tok))
     return sorted(out)
 
 def _a2p_build_commands(final_add, final_del):
