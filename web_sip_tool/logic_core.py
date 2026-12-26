@@ -6,7 +6,8 @@ def generate_commands(input_text, allow_free_input=False, skip_errors=True, mode
     - mode: 'CONFIG' (Route/Delete) hoặc 'CHECK' (ANBSP)
     """
     commands = []
-    lines = input_text.strip().splitlines()
+    lines = input_text.splitlines()
+    seen = set()
     
     # Danh sách lệnh xóa mở rộng
     DELETE_KEYWORDS = ["DELETE", "XOA", "XÓA", "HUY"]
@@ -43,34 +44,36 @@ def generate_commands(input_text, allow_free_input=False, skip_errors=True, mode
             if num.startswith("84"): num = num[2:]
             elif num.startswith("0"): num = num[1:]
             
-            if not num.isdigit():
+            if not re.fullmatch(r'[0-9]+', num):
                 error_reason = f"Số không hợp lệ: {raw_num}"
-            elif mode != 'CHECK' and action == "ROUTE":
+            elif num in seen:
+                error_reason = f"Trùng số: {raw_num}"
+            elif action == 'ROUTE':
                 allowed_sites = {"HCM", "HNI"} if num.startswith("138") else ROUTE_SITES
-                if site not in allowed_sites:
-                    allowed_text = ", ".join(sorted(allowed_sites))
-                    error_reason = f"Hướng '{site}' không hợp lệ (Chỉ nhận: {allowed_text})"
-            elif not allow_free_input and action in DELETE_KEYWORDS:
-                curr_len = len(num)
-                is_len_valid = True
-                
-                # [UPDATE] Validation linh hoạt hơn theo logic Excel
+                if site not in allowed_sites or len(parts) > 3:
+                    error_reason = f"Hướng '{site}' không hợp lệ (Chỉ nhận: {', '.join(sorted(allowed_sites))})"
+            elif not (action in DELETE_KEYWORDS and len(parts) == 2 or mode == 'CHECK' and len(parts) == 1):
+                error_reason = "Cú pháp lệnh không hợp lệ"
+
+            if not error_reason:
                 if num.startswith("91"):
-                    if curr_len not in [8, 9, 10]: is_len_valid = False
+                    lengths = (8, 9, 10)
                 elif num.startswith("138"):
-                    if curr_len not in [9, 10]: is_len_valid = False
-                elif (num.startswith("1900") or num.startswith("1800")):
-                    if curr_len not in [8, 10]: is_len_valid = False
-                elif not (num.startswith("91") or num.startswith("138") or num.startswith("1900") or num.startswith("1800")) and curr_len != 10: 
-                    is_len_valid = False
-                
-                if not is_len_valid:
-                    error_reason = f"Chặn lệnh XÓA do số quá ngắn ({curr_len}): {raw_num}"
+                    lengths = (9, 10)
+                elif num.startswith(("1900", "1800")):
+                    lengths = (8, 10)
+                else:
+                    lengths = (10,)
+                    if len(num) > 10:
+                        error_reason = "Số cố định vượt 10 chữ số"
+                if not allow_free_input and len(num) not in lengths:
+                    error_reason = f"Độ dài không hợp lệ ({len(num)} số): {raw_num}"
 
         if error_reason:
             if not skip_errors: commands.append(f"# [LỖI Dòng {i+1}] {error_reason}")
             continue
 
+        seen.add(num)
         cmd = None
         
         # --- CHẾ ĐỘ KIỂM TRA (ANBSP) ---

@@ -84,8 +84,9 @@
         .log-type-badge.t11x  { color: #b45309; background: #fffbeb; border-color: #fde68a; }
         .log-type-badge.a2p   { color: #b91c1c; background: #fef2f2; border-color: #fecaca; }
     </style>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/operations.css') }}">
 </head>
-<body>
+<body class="operations history-page">
 
 {% include '_navbar.html' %}
 
@@ -97,7 +98,7 @@
         <div class="card-head py-2">
             <div class="card-head-title d-flex align-items-center gap-2">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
-                <span>Lịch sử Tác động & Nhật ký Hệ thống</span>
+                <span>Lịch sử tác động</span>
                 <span class="badge bg-light text-primary border fw-bold" style="font-size: 11px;">
                     {{ pagination.total }} bản ghi
                 </span>
@@ -106,12 +107,12 @@
             <div class="d-flex align-items-center gap-2 flex-wrap">
                 <!-- Nhóm nút chọn nhanh thời gian -->
                 <div class="date-preset-group">
-                    <button type="button" class="date-preset-btn" onclick="applyDatePreset('today')">Hôm nay</button>
-                    <button type="button" class="date-preset-btn" onclick="applyDatePreset('yesterday')">Hôm qua</button>
-                    <button type="button" class="date-preset-btn" onclick="applyDatePreset('3days')">3 ngày</button>
-                    <button type="button" class="date-preset-btn" onclick="applyDatePreset('7days')">7 ngày</button>
-                    <button type="button" class="date-preset-btn" onclick="applyDatePreset('30days')">30 ngày</button>
-                    <button type="button" class="date-preset-btn" onclick="applyDatePreset('all')">Tất cả</button>
+                    <button type="button" class="date-preset-btn" data-preset="today" onclick="applyDatePreset(this.dataset.preset)">Hôm nay</button>
+                    <button type="button" class="date-preset-btn" data-preset="yesterday" onclick="applyDatePreset(this.dataset.preset)">Hôm qua</button>
+                    <button type="button" class="date-preset-btn" data-preset="3days" onclick="applyDatePreset(this.dataset.preset)">3 ngày</button>
+                    <button type="button" class="date-preset-btn" data-preset="7days" onclick="applyDatePreset(this.dataset.preset)">7 ngày</button>
+                    <button type="button" class="date-preset-btn" data-preset="30days" onclick="applyDatePreset(this.dataset.preset)">30 ngày</button>
+                    <button type="button" class="date-preset-btn" data-preset="all" onclick="applyDatePreset(this.dataset.preset)">Tất cả</button>
                 </div>
 
                 <a href="{{ url_for('export_history', q=search_query, start_date=start_date, end_date=end_date, type=log_type) }}" class="btn btn-sm btn-success fw-bold text-nowrap d-inline-flex align-items-center gap-1" style="height: 30px; padding: 0 12px; font-size: 12px;">
@@ -147,7 +148,7 @@
                     </div>
 
                     <!-- Loại công việc -->
-                    <select id="typeSelect" name="type" class="form-select type-select" title="Lọc theo loại công việc" onchange="this.form.submit()">
+                    <select id="typeSelect" name="type" class="form-select type-select" title="Lọc theo loại công việc" onchange="this.form.requestSubmit()">
                         <option value="" {% if not log_type %}selected{% endif %}>Tất cả loại công việc</option>
                         {% for key, label in history_types.items() %}
                         <option value="{{ key }}" {% if log_type == key %}selected{% endif %}>{{ label }}</option>
@@ -157,13 +158,13 @@
                     <!-- Search Input -->
                     <div class="input-editor-wrapper flex-grow-1" style="max-width: 420px;">
                         <input id="searchInput" class="code-textarea py-1 px-3" style="font-family: var(--font-sans); height: 34px; font-size: 12px;" type="search" name="q" 
-                               placeholder="🔍 Lọc nhanh theo User, B-Number hoặc lệnh MML..." value="{{ search_query }}" onkeyup="filterTable()">
+                               placeholder="Lọc trang này · Enter để tìm toàn bộ lịch sử" value="{{ search_query }}" oninput="filterTable()" aria-label="Lọc trang hiện tại, nhấn Enter để tìm toàn bộ">
                     </div>
                     
                     <!-- Submit Filter Button -->
                     <button class="btn btn-primary fw-bold text-nowrap d-inline-flex align-items-center gap-1" style="height: 34px; padding: 0 16px; font-size: 12.5px;" type="submit">
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-                        <span>Lọc Database</span>
+                        <span>Lọc toàn bộ</span>
                     </button>
                     
                     {% if search_query or start_date or end_date or log_type %}
@@ -218,14 +219,15 @@
                         <td colspan="4" class="text-center text-muted py-4">Chưa có lịch sử tác động nào khớp với bộ lọc.</td>
                     </tr>
                     {% endfor %}
-                </tbody>
+                    <tr id="filterHint" hidden><td colspan="4" class="text-center py-3">Không có kết quả trên trang này. Nhấn Enter để tìm trong toàn bộ lịch sử.</td></tr>
+                    </tbody>
             </table>
         </div>
 
         <!-- PHÂN TRANG -->
         <div class="d-flex justify-content-between align-items-center px-3 py-2 border-top bg-light" style="font-size: 12px; color: #64748b;">
             <div>
-                Hiển thị trang <b>{{ pagination.page }}</b> / <b>{{ pagination.pages }}</b> (Tổng cộng <b>{{ pagination.total }}</b> thao tác)
+                Hiển thị trang <b>{{ pagination.page }}</b> / <b>{{ pagination.pages or 1 }}</b> (Tổng cộng <b>{{ pagination.total }}</b> thao tác)
             </div>
             
             <nav>
@@ -272,49 +274,41 @@
         return [year, month, day].join('-');
     }
 
-    // Chọn nhanh khoảng ngày và tự động submit lọc
-    function applyDatePreset(preset) {
-        var startInput = document.getElementById('startDateInput');
-        var endInput = document.getElementById('endDateInput');
-        var now = new Date();
-        var todayStr = formatDate(now);
-
-        document.querySelectorAll('.date-preset-btn').forEach(function(btn){ btn.classList.remove('active'); });
-
-        if (preset === 'today') {
-            startInput.value = todayStr;
-            endInput.value = todayStr;
-        } else if (preset === 'yesterday') {
-            var yest = new Date();
-            yest.setDate(now.getDate() - 1);
-            var yestStr = formatDate(yest);
-            startInput.value = yestStr;
-            endInput.value = yestStr;
-        } else if (preset === '3days') {
-            var d3 = new Date();
-            d3.setDate(now.getDate() - 2);
-            startInput.value = formatDate(d3);
-            endInput.value = todayStr;
-        } else if (preset === '7days') {
-            var d7 = new Date();
-            d7.setDate(now.getDate() - 6);
-            startInput.value = formatDate(d7);
-            endInput.value = todayStr;
-        } else if (preset === '30days') {
-            var d30 = new Date();
-            d30.setDate(now.getDate() - 29);
-            startInput.value = formatDate(d30);
-            endInput.value = todayStr;
-        } else if (preset === 'all') {
-            startInput.value = '';
-            endInput.value = '';
-        }
-
-        // Tự động submit form lọc
-        document.getElementById('historyFilterForm').submit();
+    const dateStart = document.getElementById('startDateInput');
+    const dateEnd = document.getElementById('endDateInput');
+    function presetDates(preset) {
+        if (preset === 'all') return ['', ''];
+        const start = new Date(), end = new Date(start);
+        if (preset === 'yesterday') end.setDate(end.getDate() - 1);
+        const days = preset === 'yesterday' ? 2 : parseInt(preset, 10) || 1;
+        start.setDate(start.getDate() - days + 1);
+        return [formatDate(start), formatDate(end)];
     }
+    function highlightPreset() {
+        document.querySelectorAll('.date-preset-btn').forEach(btn => {
+            const [from, to] = presetDates(btn.dataset.preset);
+            btn.setAttribute('aria-pressed', String(from === dateStart.value && to === dateEnd.value));
+        });
+    }
+    function applyDatePreset(preset) {
+        [dateStart.value, dateEnd.value] = presetDates(preset);
+        document.getElementById('historyFilterForm').requestSubmit();
+    }
+    dateStart.addEventListener('change', highlightPreset);
+    dateEnd.addEventListener('change', highlightPreset);
+    highlightPreset();
+
+    document.getElementById('historyFilterForm').addEventListener('submit', function(e) {
+        const start = this.elements.start_date.value, end = this.elements.end_date.value;
+        if (start && end && start > end) {
+            e.preventDefault();
+            this.elements.end_date.focus();
+            showToast('Ngày kết thúc phải từ ngày bắt đầu trở đi.', 'warning');
+        }
+    });
 
     function filterTable() {
+        var hint = document.getElementById('filterHint');
         var input = document.getElementById("searchInput");
         var filter = input.value.toLowerCase();
         var tbody = document.getElementById("historyBody");
@@ -332,13 +326,13 @@
                 trs[i].style.display = "none";
             }
         }
+        hint.hidden = Array.from(trs).some(row => row !== hint && row.style.display !== 'none');
     }
 
     function copyLogCmd(elementId) {
         var el = document.getElementById(elementId);
         if (el) {
-            navigator.clipboard.writeText(el.innerText);
-            showToast("Đã sao chép khối lệnh vào Clipboard!", "success");
+            copyText(el.innerText);
         }
     }
 </script>

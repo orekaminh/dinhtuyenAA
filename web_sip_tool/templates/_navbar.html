@@ -26,6 +26,7 @@
         gap: 10px;
     }
 
+    .nav-logo-badge:hover { text-decoration: none; color: white; }
     .nav-logo-badge {
         background: linear-gradient(135deg, #1e40af 0%, #3b82f6 100%);
         color: white;
@@ -37,27 +38,6 @@
         display: flex;
         align-items: center;
         gap: 4px;
-    }
-
-    .nav-title {
-        font-weight: 700;
-        font-size: 14.5px;
-        letter-spacing: 0.3px;
-        color: #ffffff;
-        text-decoration: none;
-        display: flex;
-        align-items: center;
-        gap: 8px;
-    }
-    .nav-title:hover { color: #ffffff; text-decoration: none; }
-
-    .nav-title span {
-        color: #60a5fa;
-        font-weight: 600;
-        font-size: 11px;
-        background: rgba(255, 255, 255, 0.1);
-        padding: 2px 6px;
-        border-radius: 4px;
     }
 
     .app-nav-group {
@@ -94,35 +74,34 @@
 
     .app-nav-spacer { margin-left: auto; }
 
-    .nav-status-group {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        margin-right: 12px;
+    #connectionState {
+        margin-right: 14px;
+        font-size: 12px;
+        font-weight: 600;
+        color: #fde68a;
+        white-space: nowrap;
     }
-
-    .node-status-pill {
-        display: flex;
-        align-items: center;
-        gap: 5px;
-        background: rgba(15, 23, 42, 0.6);
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        padding: 3px 8px;
-        border-radius: 20px;
-        font-size: 11px;
-        color: #cbd5e1;
-        font-family: var(--font-mono, monospace);
-    }
-
-    .status-dot {
-        width: 6px;
-        height: 6px;
+    #connectionState::before {
+        content: '';
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        background: currentColor;
         border-radius: 50%;
-        background-color: #10b981;
-        box-shadow: 0 0 6px #10b981;
+        margin-right: 6px;
     }
-
-    /* Menu tài khoản (dropdown tự viết) */
+    #connectionState.online { color: #86efac; }
+    #connectionState.offline { color: #fda4af; }
+    .app-user-btn > span:first-of-type {
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        max-width: 18vw;
+    }
+    @media (max-width: 1230px) {
+        .app-nav-group { margin-left: 4px; }
+        .app-nav-link { padding: 6px 9px; }
+    }
     .app-usermenu { position: relative; }
     .app-usermenu .app-user-btn {
         background: rgba(255, 255, 255, 0.08);
@@ -166,13 +145,7 @@
 
 <nav class="app-navbar">
     <div class="nav-brand-group">
-        <div class="nav-logo-badge">
-            SNOC2
-        </div>
-        <a class="nav-title" href="{{ url_for('index') }}">
-            SIP ROUTING SUITE
-            <span>vIMS / AA NOC</span>
-        </a>
+        <a class="nav-logo-badge" href="{{ url_for('index') }}" title="SNOC2 · Định tuyến" aria-label="SNOC2 · Về trang Định tuyến">SNOC2</a>
 
         <div class="app-nav-group">
             <a class="app-nav-link {% if request.endpoint == 'index' %}active{% endif %}" href="{{ url_for('index') }}">
@@ -196,11 +169,9 @@
 
     <div class="app-nav-spacer"></div>
 
-    <div class="nav-status-group">
-        <div class="node-status-pill" title="Node TSSE2C Online"><span class="status-dot"></span><span>TSSE2C</span></div>
-        <div class="node-status-pill" title="Node TSSE2D Online"><span class="status-dot"></span><span>TSSE2D</span></div>
-        <div class="node-status-pill" title="Node TSSN2D Online"><span class="status-dot" style="background-color:#38bdf8; box-shadow:0 0 6px #38bdf8;"></span><span>TSSN2D</span></div>
-    </div>
+    {% if request.endpoint in ('index', 'uctt', 'a2p') %}
+    <span id="connectionState" role="status" title="Kết nối trình duyệt với máy chủ web">Đang kết nối…</span>
+    {% endif %}
 
     <div class="app-usermenu" id="appUserMenu">
         <button type="button" class="app-user-btn" onclick="appToggleUserMenu(event)">
@@ -226,6 +197,46 @@
 </nav>
 
 <script>
+    const sipUserKey = {{ current_user.id | string | tojson }};
+    function watchConnection(client) {
+        const el = document.getElementById('connectionState');
+        function update() {
+            el.className = client.connected ? 'online' : 'offline';
+            el.textContent = client.connected ? 'Đã kết nối web' : 'Mất kết nối web';
+        }
+        client.on('connect', update);
+        client.on('disconnect', update);
+        client.on('connect_error', update);
+        if (client.connected) update();
+    }
+
+    function canSend() {
+        if (socket.connected) return true;
+        showToast('Mất kết nối với máy chủ. Vui lòng thử lại khi đã kết nối.', 'warning');
+        return false;
+    }
+
+    async function copyText(value) {
+        try {
+            await navigator.clipboard.writeText(value);
+        } catch (err) {
+            const field = document.createElement('textarea');
+            field.style.cssText = 'position:fixed;left:-9999px';
+            field.value = value;
+            document.body.appendChild(field);
+            try {
+                field.select();
+                if (!document.execCommand('copy')) throw new Error();
+            } catch (failure) {
+                showToast('Không sao chép được. Hãy chọn văn bản và nhấn Ctrl+C.', 'warning');
+                return;
+            } finally {
+                field.remove();
+            }
+        }
+        showToast('Đã sao chép vào bộ nhớ tạm.', 'success');
+    }
+
     function appToggleUserMenu(e) {
         e.stopPropagation();
         document.getElementById('appUserMenu').classList.toggle('open');

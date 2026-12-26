@@ -36,10 +36,10 @@ def _lookup_pid_from_port(port):
         if size4.value > 0:
             buf4 = ctypes.create_string_buffer(size4.value)
             if ctypes.windll.iphlpapi.GetExtendedTcpTable(buf4, ctypes.byref(size4), False, 2, 5, 0) == 0:
-                num_entries = struct.unpack_from('I', buf4.raw, 0)[0]
+                num_entries = struct.unpack_from('I', buf4, 0)[0]
                 for i in range(num_entries):
                     offset = 4 + i * 24
-                    state, laddr, lport, raddr, rport, pid = struct.unpack_from('IIIIII', buf4.raw, offset)
+                    state, laddr, lport, raddr, rport, pid = struct.unpack_from('IIIIII', buf4, offset)
                     if socket.ntohs(lport & 0xffff) == port:
                         return pid
 
@@ -49,11 +49,11 @@ def _lookup_pid_from_port(port):
         if size6.value > 0:
             buf6 = ctypes.create_string_buffer(size6.value)
             if ctypes.windll.iphlpapi.GetExtendedTcpTable(buf6, ctypes.byref(size6), False, 23, 5, 0) == 0:
-                num_entries6 = struct.unpack_from('I', buf6.raw, 0)[0]
+                num_entries6 = struct.unpack_from('I', buf6, 0)[0]
                 for i in range(num_entries6):
                     offset = 4 + i * 56
-                    lport = struct.unpack_from('I', buf6.raw, offset + 20)[0]
-                    pid = struct.unpack_from('I', buf6.raw, offset + 52)[0]
+                    lport = struct.unpack_from('I', buf6, offset + 20)[0]
+                    pid = struct.unpack_from('I', buf6, offset + 52)[0]
                     if socket.ntohs(lport & 0xffff) == port:
                         return pid
     except Exception:
@@ -247,6 +247,20 @@ def _emit_to_task_room(room, event, data=None):
     else:
         socketio.emit(event, data or {}, room=room)
 
+def _save_action(username, commands, update_history=None):
+    """Reporting failures must not mask a successful operation or leave the UI busy."""
+    try:
+        if update_history:
+            update_history()
+        with app.app_context():
+            db.session.add(ActionLog(username=username, commands=commands))
+            db.session.commit()
+    except Exception:
+        app.logger.exception("Không thể lưu lịch sử tác vụ")
+        return 'Thiết bị đã thực thi nhưng không lưu được đầy đủ lịch sử. Kiểm tra lại trước khi chạy tiếp.'
+    return None
+
+
 def _get_owned_route_job(job_id):
     with route_jobs_lock:
         job = route_jobs.get(job_id)
@@ -344,8 +358,8 @@ def _build_history_query(args):
     # 1. Lọc theo từ khóa (nếu có)
     if args['q']:
         query = query.filter(
-            ActionLog.username.contains(args['q']) |
-            ActionLog.commands.contains(args['q'])
+            ActionLog.username.contains(args['q'], autoescape=True) |
+            ActionLog.commands.contains(args['q'], autoescape=True)
         )
 
     # 2. Lọc theo Từ ngày (nếu có)
@@ -358,9 +372,8 @@ def _build_history_query(args):
     # 3. Lọc theo Đến ngày (nếu có)
     if args['end_date']:
         try:
-            # Cộng thêm 1 ngày rồi trừ đi 1 giây để lấy trọn vẹn đến 23:59:59 của ngày đó
-            end_date = datetime.strptime(args['end_date'], '%Y-%m-%d') + timedelta(days=1, seconds=-1)
-            query = query.filter(ActionLog.timestamp <= end_date)
+            end_date = datetime.strptime(args['end_date'], '%Y-%m-%d') + timedelta(days=1)
+            query = query.filter(ActionLog.timestamp < end_date)
         except ValueError: pass
 
     # 4. Lọc theo loại công việc (nếu có)
@@ -518,6 +531,8 @@ def change_password():
 # --- MIDDLEWARE: TỰ ĐỘNG DÒ TÌM USER WINDOWS RDP KHI MỞ TRÌNH DUYỆT ---
 @app.before_request
 def detect_rdp_user():
+    if request.endpoint == 'static':
+        return
     try:
         port = int(request.environ.get('REMOTE_PORT', 0))
         if port:
@@ -537,10 +552,10 @@ def inject_user_context():
 # --- MIDDLEWARE: CHẶN USER CHƯA ĐỔI PASS ---
 @app.before_request
 def check_password_change():
+    if request.endpoint in ('change_password', 'logout', 'static'):
+        return
     if current_user.is_authenticated and current_user.must_change_password:
-        # Cho phép truy cập static files và trang logout/change-password
-        if request.endpoint not in ['change_password', 'logout', 'static']:
-            return redirect(url_for('change_password'))
+        return redirect(url_for('change_password'))
 
 @app.route('/')
 @login_required # Bắt buộc người dùng phải đăng nhập mới vào được tool
@@ -553,9 +568,20 @@ def _get_route_description(rc_value):
     rc_map = {"703": "AA-HNI", "742": "AA-HCM", "607": "vIMS"}
     return rc_map.get(str(rc_value), f"RC-{rc_value}")
 
+_MML_ERROR = re.compile(
+    r'\b(?:NOT\s+(?:ACCEPTED|EXECUTED|ORDERED)|SYNTAX ERROR|FAULT CODE|FUNCTION BUSY|COMMAND NOT FOUND|COMMAND FAILED)\b',
+    re.I,
+)
+_MML_DONE = re.compile(r'^\s*<?\s*(?:COMMAND\s+)?EXECUTED[.]?\s*<?\s*$', re.I | re.M)
+
+
+def _mml_done(output):
+    return bool(not _MML_ERROR.search(output) and _MML_DONE.search(output))
+
+
 def _parse_anbsp_output(raw_output, b_number_full):
     try:
-        if "NOT ACCEPTED" in raw_output or "FAULT CODE" in raw_output:
+        if _MML_ERROR.search(raw_output):
             if "ANALYSIS POINT CANNOT BE REACHED" in raw_output:
                 return {'status': 'error', 'desc': 'LỖI: FAULT CODE 7'}
             fault_match = re.search(r"FAULT CODE\s+(\d+)", raw_output)
@@ -563,7 +589,7 @@ def _parse_anbsp_output(raw_output, b_number_full):
                 return {'status': 'error', 'desc': f"LỖI: FAULT CODE {fault_match.group(1)}"}
             return {'status': 'error', 'desc': 'LỖI: NOT ACCEPTED'}
 
-        if "NO DATA EXIST" in raw_output:
+        if "NO DATA EXIST" in raw_output.upper():
             return {'status': 'no_data', 'desc': 'CHƯA KHAI BÁO (NO DATA EXIST)'}
 
         lines = raw_output.splitlines()
@@ -577,6 +603,8 @@ def _parse_anbsp_output(raw_output, b_number_full):
                 block_data += line + "\n"
                 for next_line in lines[i+1:]:
                     if not next_line.strip(): continue
+                    if re.match(r"^\s*\d+-\d+\s+", next_line):
+                        break
                     if next_line.startswith(" ") or next_line.startswith("\t"):
                         block_data += next_line + "\n"
                     else: break
@@ -588,7 +616,9 @@ def _parse_anbsp_output(raw_output, b_number_full):
             d_match = re.search(r"D\s*=\s*([\d-]+)", block_data) 
             bnt_match = re.search(r"BNT\s*=\s*(\d+)", block_data)
             
-            rc_val = rc_match.group(1) if rc_match else "?"
+            if not rc_match:
+                return {'status': 'error', 'desc': 'Thiếu RC trong phản hồi'}
+            rc_val = rc_match.group(1)
             bnt_val = bnt_match.group(1) if bnt_match else "?"
             md_str = f"M={m_match.group(1)}" if m_match else (f"D={d_match.group(1)}" if d_match else "?")
             
@@ -598,14 +628,14 @@ def _parse_anbsp_output(raw_output, b_number_full):
 
         # Logic Inheritance
         parent_candidates = []
-        all_bnum_matches = re.finditer(r"^(\d+-\d+).*F=", raw_output, re.MULTILINE)
+        all_bnum_matches = re.finditer(r"^[ \t]*(\d+-\d+)[ \t]+.*F=", raw_output, re.MULTILINE)
         for match in all_bnum_matches:
             found_num = match.group(1).strip()
             if b_number_full.startswith(found_num) and len(found_num) < len(b_number_full):
                 parent_candidates.append(found_num)
         
         if not parent_candidates:
-            return {'status': 'not_found', 'desc': 'CHƯA KHAI BÁO (Không tìm thấy)'}
+            return {'status': 'error', 'desc': 'Không xác định được trạng thái B-Number'}
 
         parent_candidates.sort(key=len, reverse=True)
         best_parent = parent_candidates[0]
@@ -616,7 +646,7 @@ def _parse_anbsp_output(raw_output, b_number_full):
             parent_result['desc'] = f"KẾ THỪA (từ {best_parent}) | {clean_desc}"
             return parent_result
         
-        return {'status': 'not_found', 'desc': 'CHƯA KHAI BÁO'}
+        return {'status': 'error', 'desc': 'Không đọc được dải cha'}
     except Exception as e:
         return {'status': 'error', 'desc': f"LỖI PHÂN TÍCH: {e}"}
 
@@ -642,12 +672,12 @@ def handle_resume_route_job(data):
         emit('route_job_snapshot', {'job_id': job_id, 'found': False})
         return
 
-    join_room(_route_job_room(job_id))
     try:
         after_seq = max(0, int((data or {}).get('after_seq', 0)))
     except (TypeError, ValueError):
         after_seq = 0
     with route_jobs_lock:
+        join_room(_route_job_room(job_id))
         events = [event for event in job['events'] if event['data']['job_seq'] > after_seq]
         status = job['status']
         kind = job['kind']
@@ -666,7 +696,7 @@ def handle_generate_preview(data):
     allow_free = data.get('allow_free', False)
     commands = generate_commands(input_text, allow_free_input=allow_free, skip_errors=False, mode='CONFIG')
     cmd_str = "\n".join(commands) if commands else "# Không tạo được lệnh."
-    emit('config_generated', {'commands': cmd_str})
+    emit('config_generated', {'commands': cmd_str, 'request_id': data.get('request_id')})
 
 @socketio.on('run_check_automation')
 @socket_login_required
@@ -678,7 +708,11 @@ def handle_check_automation(data):
 
     input_text = data.get('input', '')
     allow_free = data.get('allow_free', False)
-    check_commands = generate_commands(input_text, allow_free_input=allow_free, skip_errors=True, mode='CHECK')
+    check_commands = generate_commands(input_text, allow_free_input=allow_free, skip_errors=False, mode='CHECK')
+    for command in check_commands:
+        if command.startswith('#'):
+            emit('check_finished', {'ok': False, 'error': command})
+            return
     if not check_commands:
         emit('check_finished', {'ok': False, 'error': 'Không có lệnh kiểm tra.'})
         return
@@ -755,10 +789,16 @@ def handle_execute_config(data):
                 
     log_content = "\n".join(clean_actions) if clean_actions else "Thao tác cấu hình"
 
-    # 2b. Chọn node đích (mặc định cả 2). Chỉ chấp nhận TSSE2C/TSSE2D.
-    target_nodes = [n for n in (data.get('target_nodes') or ['TSSE2C', 'TSSE2D']) if n in ('TSSE2C', 'TSSE2D')]
-    if not target_nodes:
-        target_nodes = ['TSSE2C', 'TSSE2D']
+    target_nodes = data.get('target_nodes')
+    if (not isinstance(target_nodes, list) or not target_nodes
+            or any(n not in ('TSSE2C', 'TSSE2D') for n in target_nodes)
+            or len(set(target_nodes)) != len(target_nodes)):
+        emit('execution_finished', {'ok': False, 'error': 'Danh sách node đích không hợp lệ.'})
+        return
+    if not all(re.fullmatch(r'ANBS[IE]:[^;\r\n]+;', cmd, re.I) for cmd in commands):
+        emit('execution_finished', {'ok': False, 'error': 'Mỗi dòng cần một lệnh ANBSI hoặc ANBSE kết thúc bằng dấu chấm phẩy.'})
+        return
+    log_content += "\n" + "\n".join(commands)
     # Ghi rõ node đích vào audit log: [Route TSSE2C], [Route TSSE2D] hoặc [Route TSSE2C/2D]
     node_tag = 'TSSE2C/2D' if len(target_nodes) == 2 else target_nodes[0]
     log_content = f"[Route {node_tag}]\n" + log_content
@@ -800,15 +840,8 @@ def handle_execute_config(data):
 
         ok = all(results.get(node) is True for node in target_nodes) and not stop_ev.is_set()
 
-        # Chỉ lưu audit khi toàn bộ node đích thực thi thành công.
-        if ok:
-            # Vì đang chạy trong luồng phụ (Thread), cần gọi app_context để thao tác với DB
-            with app.app_context():
-                new_log = ActionLog(username=user_action, commands=log_content)
-                db.session.add(new_log)
-                db.session.commit()
-        
-        _emit_route_job_event(job_id, 'execution_finished', {'ok': ok})
+        warning = _save_action(user_action, log_content) if ok else None
+        _emit_route_job_event(job_id, 'execution_finished', {'ok': ok, 'warning': warning})
 
     threading.Thread(target=run_wrapper).start()
 
@@ -842,6 +875,8 @@ def run_ssh_task(node_name, commands, is_check_job, stop_ev, room, event_callbac
         return output
 
     def send_and_wait_prompt(shell, cmd, wait_marker="<", timeout=10):
+        if stop_ev.is_set():
+            return False, ''
         log(f"[SEND] {cmd}\n", 'cmd')
         shell.send(cmd + "\n")
         full_out = ""
@@ -850,8 +885,9 @@ def run_ssh_task(node_name, commands, is_check_job, stop_ev, room, event_callbac
             chunk = read_turbo(shell, 0.1)
             if chunk:
                 full_out += chunk
+                if _MML_ERROR.search(full_out): return False, full_out
                 if wait_marker in full_out: return True, full_out
-                if "NOT ACCEPTED" in full_out or "FAULT CODE" in full_out: return False, full_out
+            if stop_ev.is_set(): return False, full_out
         return False, full_out
 
     # --- HÀM TRANSACTION THÔNG MINH (QUAN TRỌNG) ---
@@ -860,6 +896,8 @@ def run_ssh_task(node_name, commands, is_check_job, stop_ev, room, event_callbac
         Gửi lệnh (ANBZI/ANBCI/CMD) và tự động xử lý ORDERED -> Ctrl+D.
         BẮT BUỘC trả về EXECUTED mới tính là thành công.
         """
+        if stop_ev.is_set():
+            return False, ''
         log(f"[SEND] {cmd}\n", 'cmd')
         shell.send(cmd + "\n")
         full_out = ""
@@ -872,10 +910,15 @@ def run_ssh_task(node_name, commands, is_check_job, stop_ev, room, event_callbac
             chunk = read_turbo(shell, 0.1)
             full_out += chunk
             
+            if stop_ev.is_set() or _MML_ERROR.search(full_out):
+                return False, full_out
+            if _mml_done(full_out):
+                return True, full_out
+
             # 1. Nếu thấy ORDERED -> Gửi Ctrl+D (Như file OK)
             if "ORDERED" in full_out and not step_ctrl_d_sent:
                 log("  >>> [INFO] Nhận ORDERED. Gửi Ctrl+D...\n", 'cmd')
-                time.sleep(0.5)
+                if stop_ev.wait(0.5): return False, full_out
                 shell.send("\x04") # Gửi Ctrl+D
                 step_ctrl_d_sent = True
                 full_out = "" # Xóa buffer để đợi EXECUTED mới
@@ -883,16 +926,6 @@ def run_ssh_task(node_name, commands, is_check_job, stop_ev, room, event_callbac
                 timeout = 600 # Tăng thời gian chờ xử lý
                 continue
 
-            # 2. Thành công CHUẨN
-            if "COMMAND EXECUTED" in full_out or "EXECUTED" in full_out:
-                return True, full_out
-                
-            # 3. Lỗi
-            if "NOT ACCEPTED" in full_out or "SYNTAX ERROR" in full_out:
-                if "FAULT CODE 38" in full_out: return False, full_out # Để bên ngoài xử lý Recovery
-                log(f"❌ Lệnh bị từ chối: {cmd}\n", 'error')
-                return False, full_out
-                
         # 4. Hết giờ mà chỉ thấy prompt < (Lỗi file NOK) -> BÁO LỖI
         if "<" in full_out:
             log(f"⚠️ Lệnh '{cmd.strip()}' timeout nhưng thấy prompt '<'. KHÔNG CHẤP NHẬN.\n", 'error')
@@ -901,7 +934,7 @@ def run_ssh_task(node_name, commands, is_check_job, stop_ev, room, event_callbac
             
         return False, full_out
 
-    ssh = None
+    ssh = shell = None
     task_success = False
     try:
         cfg = SSH_CONFIG.get(node_name)
@@ -929,13 +962,16 @@ def run_ssh_task(node_name, commands, is_check_job, stop_ev, room, event_callbac
                 ok, out = send_and_wait_prompt(shell, cmd, "<", 15)
                 b_match = re.search(r'B=([\d-]+)', cmd)
                 if b_match:
-                    parsed = _parse_anbsp_output(out, b_match.group(1))
+                    parsed = (_parse_anbsp_output(out, b_match.group(1)) if ok or _MML_ERROR.search(out)
+                              else {'status': 'error', 'desc': 'Phản hồi chưa hoàn tất'})
                     send_event('check_result_item', {
                         'node': node_name, 'b_num': b_match.group(1),
                         'status': parsed['status'], 'desc': parsed['desc']
                     })
                     if not ok or parsed['status'] == 'error':
                         task_success = False
+                    if not ok:
+                        break
 
         # === CHẾ ĐỘ CONFIG (SỬA LOGIC ANBCI) ===
         else:
@@ -943,6 +979,7 @@ def run_ssh_task(node_name, commands, is_check_job, stop_ev, room, event_callbac
             
             # 1. ANBLI
             log("[SEND] ANBLI;\n", 'cmd')
+            if stop_ev.is_set(): raise RuntimeError("Đã dừng")
             shell.send("ANBLI;\n")
             anbli_out = ""
             start = time.time()
@@ -952,10 +989,11 @@ def run_ssh_task(node_name, commands, is_check_job, stop_ev, room, event_callbac
             while time.time() - start < 10:
                 chunk = read_turbo(shell, 0.2)
                 anbli_out += chunk
-                if "EXECUTED" in anbli_out: anbli_ok = True; break
+                if stop_ev.is_set(): break
+                if _mml_done(anbli_out): anbli_ok = True; break
                 if "PROTECTION CANNOT BE REMOVED" in anbli_out or "FAULT CODE 38" in anbli_out:
                     rec_needed = True; break
-                if "NOT ACCEPTED" in anbli_out: break
+                if _MML_ERROR.search(anbli_out): break
 
             proceed = False
 
@@ -1015,11 +1053,12 @@ def run_ssh_task(node_name, commands, is_check_job, stop_ev, room, event_callbac
                     log("--- APPLY (ANBAI) ---\n", 'info')
                     if send_and_wait_prompt(shell, "ANBAI;", "<", 15)[0]:
                         log("  >>> Nhận prompt <. Gửi Confirm (;)...\n", 'cmd')
+                        if stop_ev.is_set(): raise RuntimeError("Đã dừng")
                         shell.send(";\n")
                         
                         # Chờ EXECUTED cho bước confirm
                         ok_final, out_final = smart_transaction_step(shell, "", timeout=30) # Lệnh rỗng vì đã gửi ;
-                        if ok_final or "COMMAND EXECUTED" in out_final: # Check lỏng hơn chút ở bước cuối
+                        if ok_final and not stop_ev.is_set():
                             task_success = True
                             log("✅ ANBAI THÀNH CÔNG.\n", 'success')
                         else:
@@ -1035,11 +1074,16 @@ def run_ssh_task(node_name, commands, is_check_job, stop_ev, room, event_callbac
             log(f"❌ Phiên {node_name} kết thúc nhưng chưa thành công.\n", 'error')
 
     except Exception as e:
+        task_success = False
         log(f"❌ LỖI HỆ THỐNG: {e}\n", 'error')
     finally:
         if ssh: 
-            try: shell.send("exit;\n"); ssh.close()
-            except: pass
+            try:
+                if shell: shell.send("exit;\n")
+            except Exception:
+                pass
+            ssh.close()
+        task_success = task_success and not stop_ev.is_set()
         send_event('task_finished', {'ok': task_success, 'node': node_name})
 
     return task_success
@@ -1049,6 +1093,8 @@ def run_ssh_task(node_name, commands, is_check_job, stop_ev, room, event_callbac
 # =====================================================================
 
 # --- 1. LOGIC THUẦN (Không SSH) ---
+UCTT_CHOICES = ('113', '114', '115', '115 (115/1155/1157)')
+
 def _get_rc_list_from_selection(selected_rc_raw):
     """Lấy danh sách RC thực tế từ lựa chọn dropdown ('115 (...)' -> 115/1155/1157)."""
     selected_rc = str(selected_rc_raw).split(" ")[0]  # Lấy "115" từ "115 (...)"
@@ -1162,12 +1208,11 @@ def _uctt_send_and_wait(shell, node_name, cmd, wait_for, stop_ev, room, timeout=
             if new_output.strip():
                 _uctt_log(node_name, f"RECV: {new_output.strip()}\n", 'raw', room)
             output += new_output
-            if wait_for in output:
-                return True
-            fail_conditions = ["NOT ACCEPTED", "SYNTAX ERROR", "FUNCTION BUSY", "FAULT CODE", "Command not found"]
-            if any(err in output for err in fail_conditions):
-                _uctt_log(node_name, f"❌ Thiết bị từ chối lệnh: {cmd}\n", 'error', room)
+            if _MML_ERROR.search(output):
                 return False
+            matched = _mml_done(output) if wait_for == 'EXECUTED' else wait_for in output
+            if matched:
+                return True
     _uctt_log(node_name, f"⚠️ HẾT GIỜ: Không thấy '{wait_for}' sau khi gửi '{cmd}'\n", 'error', room)
     return False
 
@@ -1195,6 +1240,8 @@ def _uctt_send_confirm(shell, node_name, confirm_cmd, wait_for_list, stop_ev, ro
     junk = _uctt_read(shell, node_name, stop_ev, room, timeout=1.0)
     if junk.strip():
         _uctt_log(node_name, junk, 'raw', room)
+        if _MML_ERROR.search(junk):
+            return False
 
     if stop_ev.is_set(): raise Exception("Người dùng yêu cầu dừng.")
     try:
@@ -1212,15 +1259,11 @@ def _uctt_send_confirm(shell, node_name, confirm_cmd, wait_for_list, stop_ev, ro
         if new_output:
             _uctt_log(node_name, f"RECV (confirm): {new_output.strip()}\n", 'raw', room)
             output += new_output
-            for item in wait_for_list:
-                if item in output:
-                    _uctt_log(node_name, f"✓ Phát hiện xác nhận: '{item}'\n", 'success', room)
-                    found = True
-                    break
-            if found: break
-            if any(err in output for err in ["NOT ACCEPTED", "SYNTAX ERROR", "FUNCTION BUSY", "FAULT CODE"]):
-                _uctt_log(node_name, f"❌ Thiết bị từ chối confirm '{confirm_cmd.strip()}'\n", 'error', room)
+            if _MML_ERROR.search(output):
                 return False
+            if _mml_done(output):
+                found = True
+                break
         time.sleep(0.2)
 
     time.sleep(0.3)
@@ -1228,12 +1271,32 @@ def _uctt_send_confirm(shell, node_name, confirm_cmd, wait_for_list, stop_ev, ro
     if final_junk.strip():
         _uctt_log(node_name, final_junk, 'raw', room)
 
+    if stop_ev.is_set() or _MML_ERROR.search(final_junk):
+        return False
     if not found:
         _uctt_log(node_name, f"⚠️ HẾT GIỜ: Không thấy xác nhận {wait_for_list} sau '{confirm_cmd.strip()}'\n", 'error', room)
         return False
     return True
 
 # --- 3. WORKER SSH (chạy trong thread) ---
+def _uctt_state(output, empty):
+    if '<' not in output or _MML_ERROR.search(output):
+        raise ValueError('Phản hồi RC không đầy đủ hoặc bị từ chối')
+    sip, analog = 'CSCF' in output, 'TSN' in output
+    if sip != analog:
+        return 'sip' if sip else 'analog'
+    if not sip and re.search(r'\b(?:NO DATA EXISTS?|EMPTY)\b', output, re.I):
+        return empty
+    raise ValueError('Không xác định được trạng thái RC')
+
+
+def _uctt_group_state(node_results):
+    first = next(iter(node_results.values()))
+    if any(state != first for state in node_results.values()):
+        raise ValueError('Các RC trong nhóm không đồng bộ')
+    return first
+
+
 def run_uctt_check_task(node_name, rc_raw, results, lock, stop_ev, room):
     """Worker SSH: kiểm tra OP/NOP cho RC trên 1 node (port _get_uctt_status_from_node)."""
     cfg = SSH_CONFIG.get(node_name)
@@ -1268,20 +1331,16 @@ def run_uctt_check_task(node_name, rc_raw, results, lock, stop_ev, room):
             shell.send(check_op_cmds[i] + "\n")
             op_output = _uctt_read_until(shell, node_name, ["<"], stop_ev, room, timeout=15)
 
-            rc_result = {'op': 'normal', 'nop': 'empty'}
-            if "CSCF" in op_output: rc_result['op'] = 'sip'
-            elif "TSN" in op_output: rc_result['op'] = 'analog'
+            rc_result = {'op': _uctt_state(op_output, 'normal')}
 
             _uctt_log(node_name, f"🔍 Kiểm tra NOP (RC={rc_item})...\n", 'cmd', room)
             shell.send(check_nop_cmds[i] + "\n")
             nop_output = _uctt_read_until(shell, node_name, ["<"], stop_ev, room, timeout=15)
 
-            if "CSCF" in nop_output: rc_result['nop'] = 'sip'
-            elif "TSN" in nop_output: rc_result['nop'] = 'analog'
-
+            rc_result['nop'] = _uctt_state(nop_output, 'empty')
             node_results[rc_item] = rc_result
 
-        first_result = node_results[rc_list[0]]
+        first_result = _uctt_group_state(node_results)
         _uctt_log(node_name, f"✓ Hoàn tất kiểm tra. Kết quả: {first_result}\n", 'success', room)
         with lock:
             results[node_name] = first_result
@@ -1338,7 +1397,7 @@ def run_uctt_exec_task(node_name, commands, action, rc_raw, results, lock, stop_
                 if stop_ev.is_set(): raise Exception("Người dùng yêu cầu dừng.")
                 # Bước 2: gửi ';' confirm
                 _uctt_log(node_name, "  Đã nhận '<'. Gửi confirm ';' (GĐ2)...\n", 'cmd', room)
-                if not _uctt_send_confirm(shell, node_name, ";", ["<", "EXECUTED", "COMMAND EXECUTED"], stop_ev, room, timeout=15):
+                if not _uctt_send_confirm(shell, node_name, ";", ["EXECUTED", "COMMAND EXECUTED"], stop_ev, room, timeout=15):
                     raise Exception(f"Lệnh {cmd} thất bại (GĐ2 không xác nhận)")
             # Lệnh cấu hình thường (ANRPI, ANRSI, ANRPE...)
             else:
@@ -1378,11 +1437,16 @@ def handle_uctt_check(data):
         })
         return
 
-    rc_raw = data.get('rc', '113')
+    rc_raw = data.get('rc')
+    if rc_raw not in UCTT_CHOICES:
+        emit('uctt_check_result', {'sync_ok': False, 'status_color': 'danger', 'status_text': 'RC không hợp lệ.'})
+        return
     _prune_route_jobs()
     stop_ev = threading.Event()
     with route_jobs_lock:
         if job_id in route_jobs:
+            emit('uctt_check_result', {'sync_ok': False, 'status_color': 'danger',
+                                       'status_text': 'Mã tác vụ đã tồn tại. Hãy kiểm tra lại.'})
             return
         route_jobs[job_id] = {
             'owner_id': current_user.id,
@@ -1415,7 +1479,7 @@ def handle_uctt_check(data):
         disabled_fb = {'enabled': False, 'label': 'Fallback (Không khả dụng)', 'action': None}
 
         # Lỗi hoặc thiếu kết quả
-        if isinstance(status_c, Exception) or isinstance(status_d, Exception) or status_c is None or status_d is None:
+        if stop_ev.is_set() or isinstance(status_c, Exception) or isinstance(status_d, Exception) or status_c is None or status_d is None:
             _emit_route_job_event(job_id, 'uctt_check_result', {
                 'sync_ok': False,
                 'status_text': f'RC={rc_raw}: Lỗi kết nối hoặc lệnh trên ít nhất 1 node.',
@@ -1463,7 +1527,7 @@ def handle_uctt_execute(data):
     action = data.get('action', '')
     valid_actions = ('uctt_2', 'uctt_1_analog', 'uctt_1_sip', 'fallback')
 
-    if not rc_raw or action not in valid_actions:
+    if rc_raw not in UCTT_CHOICES or action not in valid_actions:
         emit('log_system', {'msg': '❌ Yêu cầu UCTT không hợp lệ.', 'type': 'error'})
         emit('uctt_finished', {'ok': False})
         return
@@ -1486,6 +1550,7 @@ def handle_uctt_execute(data):
         stop_ev = threading.Event()
         with route_jobs_lock:
             if job_id in route_jobs:
+                emit('uctt_finished', {'ok': False, 'error': 'Mã tác vụ đã tồn tại.'})
                 return
             route_jobs[job_id] = {
                 'owner_id': current_user.id,
@@ -1513,15 +1578,11 @@ def handle_uctt_execute(data):
 
             ok = bool(results.get('TSSE2C')) and bool(results.get('TSSE2D')) and not stop_ev.is_set()
 
-            # Chỉ ghi audit log nếu cả hai node thực thi thành công.
-            if ok:
-                with app.app_context():
-                    log_content = f"[UCTT {action}] RC={rc_raw}\n" + "\n".join(commands)
-                    new_log = ActionLog(username=user_action, commands=log_content)
-                    db.session.add(new_log)
-                    db.session.commit()
-
-            _emit_route_job_event(job_id, 'uctt_finished', {'ok': ok, 'rc': rc_raw, 'action': action})
+            log_content = f"[UCTT {action}] RC={rc_raw}\n" + "\n".join(commands)
+            warning = _save_action(user_action, log_content) if ok else None
+            _emit_route_job_event(job_id, 'uctt_finished', {
+                'ok': ok, 'rc': rc_raw, 'action': action, 'warning': warning
+            })
 
         threading.Thread(target=run_wrapper).start()
     except Exception as e:
@@ -1550,7 +1611,7 @@ def _a2p_parse_blocklist(raw_output):
     return sorted(set(m[0] for m in A2P_BLOCKLIST_RE.findall(raw_output)))
 
 def _a2p_normalize_pair(num):
-    """Cắt 84 đầu (nếu có) rồi cắt 0 đầu (nếu có) -> số gốc N; trả [N]."""
+    """Cắt một tiền tố 84 hoặc 0 (nếu có) -> số gốc N; trả [N]."""
     n = num.strip()
     if n.startswith("84"):
         n = n[2:]
@@ -1563,19 +1624,23 @@ def _a2p_normalize_pair(num):
 A2P_NUM_NOISE_RE = re.compile(r"[\s.\-()​‌‍⁠﻿]+")
 
 def _a2p_parse_input(text):
-    """Lọc số hợp lệ + chuẩn hóa + mở rộng theo cặp {N, 84N}.
+    """Chuẩn hóa và loại số trùng.
     Bỏ dòng trống, bỏ dòng #. Mỗi dòng có thể chứa nhiều số cách nhau bởi , ; tab.
     Tự bỏ '+', khoảng trắng, dấu chấm/gạch/ngoặc và ký tự ẩn (copy từ Excel/Zalo)
     trước khi kiểm tra toàn số -> '+84 912.345.678' vẫn ra 912345678."""
     out = set()
-    for l in (text or "").splitlines():
-        s = l.strip()
+    for line_no, line in enumerate((text or "").splitlines(), 1):
+        s = line.strip()
         if not s or s.startswith("#"):
             continue
         for tok in re.split(r"[,;\t]+", s):
             tok = A2P_NUM_NOISE_RE.sub("", tok).lstrip("+")
-            if tok.isdigit():
-                out.update(_a2p_normalize_pair(tok))
+            if not tok:
+                continue
+            numbers = _a2p_normalize_pair(tok)
+            if not re.fullmatch(r'[0-9]+', tok) or not numbers:
+                raise ValueError(f'Số không hợp lệ ở dòng {line_no}.')
+            out.update(numbers)
     return sorted(out)
 
 def _a2p_build_commands(final_add, final_del):
@@ -1613,8 +1678,9 @@ def _a2p_analyze(input_add, input_del, history_dict):
     if len(final_del) < len(final_add):
         deficit = len(final_add) - len(final_del)
         candidates = []
+        excluded = set(final_del) | set(add)
         for num, date_str in history_dict.items():
-            if num in final_del:
+            if num in excluded:
                 continue
             if str(num).startswith("3"):
                 continue
@@ -1629,7 +1695,7 @@ def _a2p_analyze(input_add, input_del, history_dict):
                 except ValueError:
                     sort_val = (2, "")
             candidates.append((num, sort_val))
-        candidates.sort(key=lambda x: x[1])
+        candidates.sort(key=lambda x: (x[1], x[0]))
         for i in range(min(deficit, len(candidates))):
             final_del.append(candidates[i][0])
             rebalanced.append(candidates[i][0])
@@ -1716,6 +1782,22 @@ def _a2p_clean_chunk(chunk):
     return s
 
 # --- 4. WORKER SSH (chạy trong thread) ---
+def _a2p_scan_complete(output):
+    if _MML_ERROR.search(output):
+        raise ValueError('Node từ chối quét danh sách')
+    return bool(_mml_done(output) or re.search(r'^\s*(?:END|<)\s*$', output, re.M))
+
+
+def _a2p_checked_blocklist(output):
+    if not _a2p_scan_complete(output):
+        raise ValueError('Chưa nhận đủ phản hồi quét')
+    numbers = _a2p_parse_blocklist(output)
+    records = re.findall(r'\bNAT\s+(\d+)\b', output)
+    if not numbers or set(records) != set(numbers):
+        raise ValueError('Danh sách trống hoặc không đọc được đầy đủ. Giữ nguyên lịch sử.')
+    return numbers
+
+
 def run_a2p_fetch_task(sid, stop_ev):
     """Quét toàn bộ số đang chặn trên TSSN2D bằng ZCWI:NAME=CLI; rồi parse."""
     cfg = SSH_CONFIG.get(A2P_NODE)
@@ -1744,21 +1826,22 @@ def run_a2p_fetch_task(sid, stop_ev):
             if stop_ev.is_set():
                 raise Exception("Người dùng yêu cầu dừng.")
             if time.time() - start > 60:
-                _a2p_log(sid, "!!! TIMEOUT: Quá thời gian chờ phản hồi.\n", 'error')
-                break
+                raise TimeoutError("Hết thời gian quét. Giữ nguyên lịch sử.")
             if shell.recv_ready():
                 chunk = shell.recv(65535).decode('utf-8', errors='ignore')
                 full_data += chunk
                 if time.time() - last_log > 0.5:
                     _a2p_log(sid, "... đang tải dữ liệu ...\n", 'raw')
                     last_log = time.time()
-                if "COMMAND EXECUTED" in chunk or "<" in chunk or "END" in chunk:
+                if _a2p_scan_complete(full_data):
                     _a2p_log(sid, "✅ Đã nhận tín hiệu kết thúc lệnh.\n", 'success')
                     break
             else:
                 time.sleep(0.01)
 
-        numbers = _a2p_parse_blocklist(full_data)
+        if stop_ev.is_set():
+            raise RuntimeError('Đã dừng quét.')
+        numbers = _a2p_checked_blocklist(full_data)
         _a2p_log(sid, f"\n📊 KẾT QUẢ: Tìm thấy {len(numbers)} số đang chặn trên Node.\n", 'success')
 
         # In chi tiết danh sách ra console (giống _print_bulk_log của desktop)
@@ -1772,6 +1855,8 @@ def run_a2p_fetch_task(sid, stop_ev):
             _a2p_log(sid, "-" * 40 + "\n", 'raw')
 
         # Đồng bộ history & lấy ngày để hiển thị
+        if stop_ev.is_set():
+            raise RuntimeError('Đã dừng quét.')
         _a2p_reconcile_history(numbers)
         a2p_last_scan['epoch'] = time.time()
         a2p_last_scan['display'] = datetime.now().strftime("%H:%M:%S")
@@ -1835,11 +1920,10 @@ def run_a2p_exec_task(sid, stop_ev, commands, final_add, final_del, user_action,
                     raise Exception("Đã dừng.")
                 if shell.recv_ready():
                     buffer += shell.recv(4096).decode('utf-8', errors='ignore')
-                    if re.search(r"(COMMAND EXECUTED|EXECUTED)", buffer):
-                        success = True
+                    if _MML_ERROR.search(buffer):
                         break
-                    if re.search(r"(NOT ACCEPTED|SYNTAX ERROR|FAULT CODE)", buffer):
-                        success = False
+                    if _mml_done(buffer):
+                        success = True
                         break
                 else:
                     time.sleep(0.05)
@@ -1883,7 +1967,7 @@ def run_a2p_exec_task(sid, stop_ev, commands, final_add, final_del, user_action,
         if ssh:
             try: ssh.close()
             except Exception: pass
-        results['ok'] = not has_error
+        results['ok'] = not has_error and not stop_ev.is_set()
 
 # --- 5. SOCKET EVENTS ---
 @socketio.on('a2p_init')
@@ -1915,7 +1999,10 @@ def handle_a2p_fetch(data=None):
     _prune_route_jobs()
     stop_ev = threading.Event()
     with route_jobs_lock:
-        if job_id in route_jobs:
+        if job_id in route_jobs or any(
+                job['kind'].startswith('a2p_') and job['status'] == 'running'
+                for job in route_jobs.values()):
+            emit('a2p_fetch_finished', {'ok': False, 'error': 'Có tác vụ A2P đang chạy. Hãy thử lại sau.'})
             return
         route_jobs[job_id] = {
             'owner_id': current_user.id,
@@ -1936,16 +2023,22 @@ def handle_a2p_fetch(data=None):
 @socketio.on('run_a2p_analyze')
 @socket_login_required
 def handle_a2p_analyze(data):
-    add = _a2p_parse_input(data.get('add_text', ''))
-    dele = _a2p_parse_input(data.get('del_text', ''))
+    try:
+        add = _a2p_parse_input(data.get('add_text', ''))
+        dele = _a2p_parse_input(data.get('del_text', ''))
+    except ValueError as exc:
+        emit('a2p_plan', {'request_id': data.get('request_id'), 'error': str(exc)})
+        return
     history = _a2p_get_history()
     plan = _a2p_analyze(add, dele, history)
     commands = _a2p_build_commands(plan['final_add'], plan['final_del'])
     can_exec = bool(plan['final_add'] or plan['final_del'])
     # all_safe: nhập số để CHẶN nhưng tất cả đã được chặn từ trước (không có lệnh nào để chạy)
-    all_safe = (not can_exec) and len(add) > 0
+    all_safe = not dele and bool(add) and len(plan['skipped_add']) == len(add)
     # Chạy đồng bộ trong handler -> emit() trần chỉ gửi cho client đã yêu cầu
     emit('a2p_plan', {
+        'request_id': data.get('request_id'),
+        'rebalanced': plan['rebalanced'],
         'final_add': plan['final_add'],
         'final_del': plan['final_del'],
         'commands': commands,
@@ -1960,12 +2053,22 @@ def handle_a2p_analyze(data):
 @socket_login_required
 def handle_a2p_execute(data):
     job_id = str(data.get('job_id', ''))
-    # Chỉ nhận số hợp lệ; server tự sinh lại lệnh (không tin chuỗi lệnh client gửi)
-    final_add = [str(x) for x in data.get('final_add', []) if str(x).isdigit()]
-    final_del = [str(x) for x in data.get('final_del', []) if str(x).isdigit()]
-    if not final_add and not final_del:
-        emit('log_system', {'msg': '❌ Không có lệnh A2P để chạy.', 'type': 'error'})
-        emit('a2p_finished', {'ok': False})
+    # Kiểm tra lại kế hoạch với lịch sử hiện tại trước khi gửi lệnh.
+    try:
+        add = _a2p_parse_input(data.get('add_text', ''))
+        dele = _a2p_parse_input(data.get('del_text', ''))
+        plan = _a2p_analyze(add, dele, _a2p_get_history())
+    except ValueError as exc:
+        emit('a2p_finished', {'ok': False, 'error': str(exc)})
+        return
+    final_add, final_del = plan['final_add'], plan['final_del']
+    if (not (final_add or final_del) or final_add != data.get('final_add')
+            or final_del != data.get('final_del')):
+        emit('a2p_finished', {'ok': False, 'error': 'Kế hoạch đã thay đổi. Hãy quét và phân tích lại.'})
+        return
+    epoch = a2p_last_scan['epoch']
+    if not epoch or time.time() - epoch >= 180:
+        emit('a2p_finished', {'ok': False, 'error': 'Danh sách đã cũ. Hãy quét và phân tích lại.'})
         return
     if not re.fullmatch(r'[A-Za-z0-9_-]{8,64}', job_id):
         emit('a2p_finished', {'ok': False, 'error': 'Mã tác vụ A2P không hợp lệ.'})
@@ -1976,7 +2079,10 @@ def handle_a2p_execute(data):
     _prune_route_jobs()
     stop_ev = threading.Event()
     with route_jobs_lock:
-        if job_id in route_jobs:
+        if job_id in route_jobs or any(
+                job['kind'].startswith('a2p_') and job['status'] == 'running'
+                for job in route_jobs.values()):
+            emit('a2p_finished', {'ok': False, 'error': 'Có tác vụ A2P đang chạy. Hãy thử lại sau.'})
             return
         route_jobs[job_id] = {
             'owner_id': current_user.id,
@@ -1996,18 +2102,16 @@ def handle_a2p_execute(data):
     results = {}
 
     def run_wrapper():
+        a2p_last_scan['epoch'] = None
         run_a2p_exec_task(room, stop_ev, commands, final_add, final_del, user_action, results)
-        ok = results.get('ok', False)
-        # Chỉ cập nhật history + audit khi thành công và không bị dừng
-        if ok and not stop_ev.is_set():
-            _a2p_apply_history(final_add, final_del)
-            with app.app_context():
-                log_content = (f"[A2P] THÊM: {', '.join(final_add) or '(không)'} | "
-                               f"XÓA: {', '.join(final_del) or '(không)'}\n" + "\n".join(commands))
-                db.session.add(ActionLog(username=user_action, commands=log_content))
-                db.session.commit()
+        ok = results.get('ok', False) and not stop_ev.is_set()
+        warning = None
+        if ok:
+            log_content = (f"[A2P] THÊM: {', '.join(final_add) or '(không)'} | "
+                           f"XÓA: {', '.join(final_del) or '(không)'}\n" + "\n".join(commands))
+            warning = _save_action(user_action, log_content, lambda: _a2p_apply_history(final_add, final_del))
         _emit_route_job_event(job_id, 'a2p_finished', {
-            'ok': ok,
+            'ok': ok, 'warning': warning,
             'added': final_add if ok else [],
             'deleted': final_del if ok else [],
             'cmd_count': len(commands),
@@ -2086,6 +2190,7 @@ def a2p_import():
             inserted += 1
     db.session.commit()
 
+    a2p_last_scan['epoch'] = None
     msg = f'✅ Đã nhập JSON: cập nhật {updated}, thêm mới {inserted} số.'
     if skipped:
         msg += f' (Bỏ qua {skipped} khóa không phải số.)'

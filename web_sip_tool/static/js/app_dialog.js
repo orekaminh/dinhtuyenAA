@@ -17,11 +17,11 @@
         overlay.className = 'app-modal-overlay';
         overlay.style.display = 'none';
         overlay.innerHTML = `
-            <div class="app-modal-card" id="appModalCard">
+            <div class="app-modal-card" id="appModalCard" role="dialog" aria-modal="true" aria-labelledby="appModalTitle" aria-describedby="appModalBody">
                 <div class="app-modal-head" id="appModalHead">
                     <span class="app-modal-icon" id="appModalIcon">ℹ️</span>
                     <span class="app-modal-title" id="appModalTitle">Thông báo</span>
-                    <button type="button" class="app-modal-close" onclick="AppDialog.close()">&times;</button>
+                    <button type="button" class="app-modal-close" aria-label="Đóng" onclick="AppDialog.close()">&times;</button>
                 </div>
                 <div class="app-modal-body" id="appModalBody"></div>
                 <div class="app-modal-foot" id="appModalFoot"></div>
@@ -41,12 +41,14 @@
             if (m && m.style.display !== 'none') {
                 if (e.key === 'Escape') {
                     e.preventDefault();
-                    if (AppDialog._onCancel) AppDialog._onCancel();
                     AppDialog.close();
-                } else if (e.key === 'Enter') {
+                } else if (e.key === 'Tab') {
+                    const controls = [...m.querySelectorAll('button')];
+                    const next = controls.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1);
                     e.preventDefault();
-                    var btnOk = document.getElementById('appModalBtnOk');
-                    if (btnOk) btnOk.click();
+                    controls[(next + controls.length) % controls.length].focus();
+                } else if (e.key === 'Enter' && (e.repeat || !m.contains(e.target))) {
+                    e.preventDefault();
                 }
             }
         });
@@ -59,6 +61,7 @@
         close: function() {
             var overlay = document.getElementById('appModalOverlay');
             if (overlay) overlay.style.display = 'none';
+            if (AppDialog.returnFocus) AppDialog.returnFocus.focus();
             AppDialog._onOk = null;
             AppDialog._onCancel = null;
         },
@@ -92,6 +95,7 @@
             };
 
             var overlay = document.getElementById('appModalOverlay');
+            if (overlay.style.display === 'none') AppDialog.returnFocus = document.activeElement;
             overlay.style.display = 'flex';
             document.getElementById('appModalBtnOk').focus();
         },
@@ -138,8 +142,9 @@
             };
 
             var overlay = document.getElementById('appModalOverlay');
+            if (overlay.style.display === 'none') AppDialog.returnFocus = document.activeElement;
             overlay.style.display = 'flex';
-            document.getElementById('appModalBtnOk').focus();
+            document.getElementById('appModalBtnCancel').focus();
         },
 
         toast: function(msg, type) {

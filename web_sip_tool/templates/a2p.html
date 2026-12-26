@@ -14,9 +14,9 @@
             overflow-x: hidden;
             padding-right: 4px;
         }
-        
+
         #tableWrap {
-            max-height: 48vh;
+            min-height: 105px;
             overflow-y: auto;
             border: 1px solid var(--border-color);
             border-radius: var(--radius-sm);
@@ -50,7 +50,8 @@
             vertical-align: middle;
         }
         .table-a2p tr { cursor: pointer; }
-        .table-a2p tr:hover td { background-color: #f1f5f9; }
+        .table-a2p tr.row-spacer, .table-a2p tr.row-spacer:hover td { cursor: default; background: transparent; }
+        .table-a2p tr:not(.row-spacer):hover td { background-color: #f1f5f9; }
         .table-a2p tr.selected td { background-color: #e0f2fe !important; }
         .row-unknown td { color: #94a3b8; }
         .row-new td { color: #0284c7; font-weight: bold; background: #f0f9ff; }
@@ -83,7 +84,7 @@
         }
         .a2p-number-field {
             flex: 1 1 0;
-            min-height: 130px;
+            min-height: 76px;
             display: flex;
             flex-direction: column;
         }
@@ -104,13 +105,14 @@
             .a2p-number-field .code-textarea { min-height: 160px; }
         }
     </style>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/operations.css') }}">
 </head>
-<body>
+<body class="operations a2p-page">
 
 {% include '_navbar.html' %}
 
 <div class="container-fluid flex-grow-1 overflow-hidden pb-2 d-flex flex-column" style="min-height: 0;">
-    
+
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% if messages %}
         {% for category, message in messages %}
@@ -123,52 +125,48 @@
 
         <!-- CỘT 1 (3/12): DANH SÁCH SỐ ĐANG CHẶN + FORM NHẬP JSON ADMIN (GỌN GÀNG, VỪA PHẢI) -->
         <div class="col-md-3 a2p-col-scroll d-flex flex-column gap-2">
-            
+
             <div class="pro-card" style="flex: 1; display: flex; flex-direction: column;">
                 <div class="card-head">
                     <div id="freshHeader" class="card-head-title d-flex align-items-center gap-1" style="color: #d97706; font-size: 11.5px;">
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
-                        <span>Dữ liệu cache — Hãy bấm Quét</span>
+                        <span>Chưa cập nhật danh sách</span>
                     </div>
                 </div>
-                <div class="card-body" style="flex: 1; display: flex; flex-direction: column; padding: 8px;">
+                <div class="card-body" style="min-height:0; flex: 1; display: flex; flex-direction: column; padding: 8px;">
                     <button onclick="fetchData()" id="btnFetch" class="btn-step1 mb-1" style="font-size: 12px; padding: 6px 10px;">
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
-                        <span>1. Quét số ĐANG CHẶN</span>
+                        <span>1. Quét danh sách chặn</span>
                     </button>
-                    
-                    <input type="text" id="search" class="code-textarea py-1 px-2 mb-1" style="height: 28px; font-size: 11px;" placeholder="🔍 Tìm nhanh số..." oninput="renderTable(); saveA2pState();">
-                    
+
+                    <input type="search" aria-label="Tìm trong danh sách chặn" id="search" class="code-textarea py-1 px-2 mb-1" style="height: 28px; font-size: 11px;" placeholder="Tìm trong danh sách chặn…" oninput="renderTable(); saveA2pState();">
+
                     <div class="text-muted d-flex align-items-center gap-1" style="font-size: 10.5px; margin-bottom: 3px;">
                         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
-                        <span>Chọn dòng (Ctrl/Shift) rồi <b>chuột phải</b> để gỡ.</span>
+                        <span>Ctrl / Shift để chọn nhiều dòng</span>
                     </div>
 
-                    <div id="tableWrap" style="flex: 1;">
+                    <button type="button" class="btn-action-sm" id="queueSelected" disabled>Đưa vào ô gỡ (0)</button>
+                <div id="tableWrap" data-empty="Chưa có danh sách chặn" style="flex: 1;" tabindex="0" aria-label="Danh sách chặn">
                         <table class="table-a2p">
                             <thead>
                                 <tr>
-                                    <th style="width: 48%">Số ĐT</th>
-                                    <th style="width: 40%">Ngày chặn</th>
-                                    <th style="width: 12%"></th>
+                                    <th style="width: 38%">Số ĐT</th>
+                                    <th style="width: 46%">Ngày chặn</th>
+                                    <th style="width: 16%"></th>
                                 </tr>
                             </thead>
                             <tbody id="tableBody"></tbody>
                         </table>
                     </div>
-                    
+
                     <div class="text-muted small mt-1" id="countLabel" style="font-size: 11px;">Chưa có dữ liệu.</div>
                 </div>
             </div>
 
             {% if current_user.username == 'admin' %}
-            <div class="pro-card">
-                <div class="card-head py-1 px-2">
-                    <div class="card-head-title d-flex align-items-center gap-1" style="font-size: 11.5px;">
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
-                        <span>Nhập lịch sử JSON (admin)</span>
-                    </div>
-                </div>
+            <details class="pro-card admin-import">
+                <summary>Nhập lịch sử JSON · Quản trị</summary>
                 <div class="card-body p-2">
                     <form method="POST" action="{{ url_for('a2p_import') }}" enctype="multipart/form-data" class="d-flex gap-1 align-items-center">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -180,7 +178,7 @@
                         File <code>{"số":"ngày"}</code> (a2p_history.json cũ).
                     </div>
                 </div>
-            </div>
+            </details>
             {% endif %}
         </div>
 
@@ -190,37 +188,37 @@
                 <div class="card-head">
                     <div class="card-head-title d-flex align-items-center gap-1">
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-                        <span>Tác vụ Chặn / Gỡ</span>
+                        <span>Chặn và gỡ số</span>
                     </div>
                 </div>
                 <div class="card-body a2p-task-body" style="height: 100%; display: flex; flex-direction: column;">
                     <div class="a2p-number-field a2p-number-field-add">
-                        <label class="fw-bold" style="font-size: 12px; color: #334155; margin-bottom: 2px; display: block;">
-                            Nhập số cần CHẶN THÊM (mỗi dòng 1 số):
+                        <label for="addBox" class="fw-bold" style="font-size: 12px; color: #334155; margin-bottom: 2px; display: block;">
+                            Số cần chặn <span class="input-count" id="addCount"></span>
                         </label>
-                        <textarea id="addBox" class="code-textarea" rows="6" oninput="saveA2pState()" placeholder="Mỗi dòng 1 số. Tự cắt số 0 hoặc 84 ở đầu. VD: 012345 hoặc 8412345 → chặn 12345"></textarea>
+                        <textarea id="addBox" spellcheck="false" aria-label="Số cần chặn" class="code-textarea" rows="6" oninput="invalidatePlan()" placeholder="Mỗi dòng một số. Tự bỏ tiền tố 0 hoặc 84."></textarea>
                     </div>
 
                     <div class="a2p-number-field">
-                        <label class="fw-bold" style="font-size: 12px; color: #b91c1c; margin-bottom: 2px; display: block;">
-                            Nhập số cần GỠ CHẶN:
+                        <label for="delBox" class="fw-bold" style="font-size: 12px; color: #b91c1c; margin-bottom: 2px; display: block;">
+                            Số cần gỡ <span class="input-count" id="delCount"></span>
                         </label>
-                        <textarea id="delBox" class="code-textarea" rows="4" style="border-color: #fecaca; background: #fffafb;" oninput="saveA2pState()" placeholder="Chọn số bên trái → chuột phải → 'Gỡ chặn'; hoặc dán thủ công mỗi dòng 1 số. Tự cắt số 0 hoặc 84 ở đầu, chỉ gỡ số đang chặn..."></textarea>
+                        <textarea id="delBox" spellcheck="false" aria-label="Số cần gỡ" class="code-textarea" rows="4" style="border-color: #fecaca; background: #fffafb;" oninput="invalidatePlan()" placeholder="Chọn số trong danh sách hoặc dán vào đây, mỗi dòng một số."></textarea>
                     </div>
 
                     <button onclick="analyze()" id="btnAnalyze" class="btn-analyze">
-                        2. Phân tích & Tạo lệnh
+                        2. Phân tích và tạo lệnh
                     </button>
 
-                    <div id="report" class="status-alert-box" style="white-space: pre-wrap; font-size: 11.5px;">Trạng thái: Sẵn sàng</div>
+                    <div id="report" role="status" class="status-alert-box" style="white-space: pre-wrap; font-size: 11.5px;">Nhập số rồi bấm Phân tích để xem kế hoạch.</div>
 
                     <div class="d-flex gap-2 a2p-task-actions">
                         <button onclick="execute()" id="btnExecute" class="btn btn-danger flex-fill fw-bold" style="padding: 8px 14px; font-size: 13px;" disabled>
-                            3. Tiến hành chặn/gỡ
+                            3. Thực thi chặn / gỡ
                         </button>
                         <button onclick="stopTask()" id="btnStop" class="btn-stop" style="height: 36px;" disabled>
                             <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"></rect></svg>
-                            <span>DỪNG</span>
+                            <span>Dừng</span>
                         </button>
                     </div>
                 </div>
@@ -229,21 +227,7 @@
 
         <!-- CỘT 3 (5/12): SSH CONSOLE TSSN2D (MỞ RỘNG RÃI, THOÁNG ĐÃNG ĐỂ XEM ĐẦY ĐỦ LOG) -->
         <div class="col-md-5 log-container">
-            <div class="terminal-container">
-                <div class="terminal-top-header">
-                    <div class="terminal-title">
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line></svg>
-                        <span>SSH CONSOLE TSSN2D</span>
-                    </div>
-                    <span onclick="clearLog()" class="btn-term-clear d-inline-flex align-items-center gap-1">
-                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                        <span>Xóa log</span>
-                    </span>
-                </div>
-                <div class="terminal-views-wrapper">
-                    <div id="logA" class="terminal-output p-2" style="height: 100%;"></div>
-                </div>
-            </div>
+            {% include '_console.html' %}
         </div>
 
     </div>
@@ -267,21 +251,49 @@
 
 <script>
     var socket = io({ transports: ['websocket', 'polling'] });
+    watchConnection(socket);
+    sshConsole.attach(socket);
     var allRows = [];          // [[num, date], ...]
     var lastAdded = [];        // số vừa thêm để tô màu
     var planAdd = [], planDel = [];
+    var planRequest = null, planBalance = [];
+    function updateInputCounts() {
+        ['add', 'del'].forEach(key => {
+            const lines = document.getElementById(key + 'Box').value.split('\n')
+                .filter(line => line.trim() && !line.trim().startsWith('#'));
+            document.getElementById(key + 'Count').textContent = lines.length + ' dòng';
+        });
+    }
+    function invalidatePlan(message, tone = '') {
+        updateInputCounts();
+        planRequest = null;
+        planAdd = [];
+        planDel = [];
+        planBalance = [];
+        document.getElementById('btnExecute').disabled = true;
+        const report = document.getElementById('report');
+        report.dataset.tone = tone;
+        report.style.removeProperty('background-color');
+        report.style.removeProperty('border-color');
+        report.style.removeProperty('color');
+        report.textContent = message || 'Dữ liệu đã thay đổi. Hãy phân tích lại trước khi chạy.';
+        saveA2pState();
+    }
+
     var isFresh = false;
     var freshTimer = null;
     var isBusy = false;
     var lastScanTime = null;
     var selectedNums = new Set();   // các số đang chọn trong bảng
     var anchorNum = null;           // neo cho Shift+Click
+    var viewRows = [];              // các dòng sau khi lọc + sắp xếp (bảng chỉ dựng phần đang nhìn thấy)
+    var drawnFrom = -1, drawnTo = -1;
     var activeA2pJobId = null;
     var activeA2pJobSeq = 0;
     var activeA2pJobType = null;
 
     // --- SESSION STATE PERSISTENCE (LƯU & KHÔI PHỤC KHI CHUYỂN TAB) ---
-    var A2P_STATE_KEY = 'snoc2_a2p_state';
+    var A2P_STATE_KEY = 'snoc2_a2p_state:' + sipUserKey;
     var isRestoringA2p = false;
 
     function saveA2pState() {
@@ -295,6 +307,7 @@
             var logA = document.getElementById('logA');
 
             var state = {
+                consoleState: sshConsole.snapshot(),
                 addBox: addBox ? addBox.value : '',
                 delBox: delBox ? delBox.value : '',
                 search: searchBox ? searchBox.value : '',
@@ -363,12 +376,7 @@
                 }
             }
 
-            // 4. Khôi phục nút Thực thi
-            if (state.btnExecuteDisabled !== undefined) {
-                var btnExec = document.getElementById('btnExecute');
-                if (btnExec) btnExec.disabled = state.btnExecuteDisabled;
-            }
-
+            if (planAdd.length || planDel.length || !state.btnExecuteDisabled) invalidatePlan();
             // 5. Khôi phục SSH Console Log
             if (state.logA) {
                 var logA = document.getElementById('logA');
@@ -380,7 +388,7 @@
                 lastScanTime = state.lastScanTime;
                 var h = document.getElementById('freshHeader');
                 if (h) {
-                    h.textContent = state.isFresh ? ('✅ Dữ liệu thực (Cập nhật: ' + lastScanTime + ')') : ('⚠️ Dữ liệu đã cũ (Lần cuối: ' + lastScanTime + ') — Hãy Quét lại');
+                    h.textContent = state.isFresh ? ('Đã quét lúc ' + lastScanTime) : ('⚠️ Dữ liệu đã cũ (Lần cuối: ' + lastScanTime + ') — Hãy Quét lại');
                     h.style.color = state.isFresh ? '#15803d' : '#dc2626';
                 }
                 var lbl = document.getElementById('countLabel');
@@ -392,6 +400,7 @@
             activeA2pJobId = state.activeJobId || null;
             activeA2pJobSeq = Number(state.activeJobSeq) || 0;
             activeA2pJobType = state.activeJobType || null;
+            sshConsole.restore(state.consoleState, activeA2pJobId, activeA2pJobType);
             if (activeA2pJobId && activeA2pJobType) setBusy(true);
 
             isRestoringA2p = false;
@@ -411,30 +420,13 @@
 
     function handleA2pLog(data) {
         if (!acceptA2pJobEvent(data)) return;
-        if (data.node !== 'TSSN2D') return;
-        var el = document.getElementById('logA');
-        if (el) {
-            var span = document.createElement('span');
-            span.textContent = data.msg;
-            span.className = 'log-' + data.type + ' log-line';
-            el.appendChild(span);
-            el.scrollTop = el.scrollHeight;
-            saveA2pState();
-        }
+        sshConsole.append(data, saveA2pState);
     }
     socket.on('log', handleA2pLog);
 
     function handleA2pSystemLog(data) {
         if (!acceptA2pJobEvent(data)) return;
-        var el = document.getElementById('logA');
-        if (el) {
-            var div = document.createElement('div');
-            div.textContent = '>>> ' + data.msg; 
-            div.className = 'log-system log-line';
-            el.appendChild(div); 
-            el.scrollTop = el.scrollHeight;
-            saveA2pState();
-        }
+        sshConsole.append(data, saveA2pState, true);
     }
     socket.on('log_system', handleA2pSystemLog);
 
@@ -484,19 +476,26 @@
 
     function clearLog() { 
         document.getElementById('logA').innerHTML = ''; 
+        sshConsole.applyFilter();
         saveA2pState();
     }
 
     function setBusy(b) {
         isBusy = b;
+        document.getElementById('addBox').readOnly = b;
+        document.getElementById('delBox').readOnly = b;
+        updateSelection();
         document.getElementById('btnFetch').disabled = b;
         document.getElementById('btnAnalyze').disabled = b;
+        document.querySelector('#btnFetch span').textContent = b && activeA2pJobType === 'a2p_fetch'
+            ? 'Đang quét…' : '1. Quét danh sách chặn';
+        document.getElementById('tableWrap').classList.toggle('locked', b);
         var stop = document.getElementById('btnStop');
         stop.disabled = !b;
         if (b) {
             document.getElementById('btnExecute').disabled = true;
             var r = document.getElementById('report');
-            r.textContent = 'Đang chạy...';
+            r.textContent = activeA2pJobType === 'a2p_fetch' ? 'Đang quét danh sách…' : 'Đang thực thi…';
             r.className = 'status-alert-box mb-2';
         }
         saveA2pState();
@@ -507,7 +506,7 @@
         isFresh = true;
         lastScanTime = new Date().toLocaleTimeString();
         var h = document.getElementById('freshHeader');
-        h.textContent = '✅ Dữ liệu thực (Cập nhật: ' + lastScanTime + ')';
+        h.textContent = 'Đã quét lúc ' + lastScanTime;
         h.style.color = '#15803d';
         if (freshTimer) clearTimeout(freshTimer);
         freshTimer = setTimeout(markStale, 180000); // 3 phút
@@ -516,6 +515,7 @@
 
     function markStale() {
         isFresh = false;
+        if (!isBusy) invalidatePlan('Dữ liệu đã cũ. Hãy quét và phân tích lại.', 'warn');
         var h = document.getElementById('freshHeader');
         h.textContent = '⚠️ Dữ liệu đã cũ' + (lastScanTime ? ' (Lần cuối: ' + lastScanTime + ')' : '') + ' — Hãy Quét lại';
         h.style.color = '#dc2626';
@@ -540,14 +540,16 @@
     });
 
     socket.on('a2p_state', function(data) {
+        if (isBusy) return;
+        if (planRequest) invalidatePlan();
         allRows = data.rows || [];
         renderTable();
         if (data.fresh) {
-            document.getElementById('countLabel').textContent = '📊 ' + data.count + ' số đang chặn.';
+
             isFresh = true;
             lastScanTime = data.last_scan;
             var h = document.getElementById('freshHeader');
-            h.textContent = '✅ Dữ liệu thực (Cập nhật: ' + data.last_scan + ')';
+            h.textContent = 'Đã quét lúc ' + data.last_scan;
             h.style.color = '#15803d';
             if (freshTimer) clearTimeout(freshTimer);
             freshTimer = setTimeout(markStale, Math.max(0, 180000 - (data.age_sec || 0) * 1000));
@@ -564,12 +566,18 @@
     // --- FETCH ---
     function fetchData(keepLog) {
         // Quét lại sau khi chặn/gỡ: giữ nguyên log thực thi để người dùng xem lệnh + output
+        if (!canSend() || activeA2pJobId) return;
         if (keepLog) a2pAppendLog('---------- QUÉT LẠI DANH SÁCH SAU KHI THỰC THI ----------');
         else clearLog();
-        lastAdded = [];
+        if (!keepLog) lastAdded = [];
+        clearTimeout(freshTimer);
+        isFresh = false;
+        invalidatePlan('Đang quét…');
+        document.getElementById('freshHeader').textContent = 'Đang quét danh sách…';
         activeA2pJobId = createA2pJobId();
         activeA2pJobSeq = 0;
         activeA2pJobType = 'a2p_fetch';
+        sshConsole.begin(activeA2pJobId, activeA2pJobType);
         setBusy(true);
         document.getElementById('countLabel').textContent = 'Đang quét...';
         socket.emit('run_a2p_fetch', { job_id: activeA2pJobId });
@@ -584,7 +592,7 @@
         }
         allRows = data.rows;
         renderTable();
-        document.getElementById('countLabel').textContent = '📊 ' + data.count + ' số đang chặn.';
+
         markFresh();
         saveA2pState();
     }
@@ -594,7 +602,15 @@
         if (!acceptA2pJobEvent(data)) return;
         activeA2pJobId = null;
         activeA2pJobType = null;
+        sshConsole.finish(isFresh, isFresh ? 'Đã quét ' + allRows.length + ' số đang chặn' : 'Quét chưa thành công');
         setBusy(false);
+        if (isFresh) {
+            invalidatePlan('Đã quét xong. Nhập số rồi bấm Phân tích.');
+        } else {
+            document.getElementById('freshHeader').textContent = 'Chưa cập nhật được danh sách';
+            document.getElementById('freshHeader').style.color = '#b91c1c';
+            invalidatePlan('Quét chưa thành công. Hãy kiểm tra nhật ký và quét lại.', 'error');
+        }
         if (data && data.error) {
             document.getElementById('countLabel').textContent = '❌ ' + data.error;
         }
@@ -605,43 +621,97 @@
     // --- RENDER TABLE + SEARCH ---
     function renderTable() {
         var q = document.getElementById('search').value.trim();
-        var tb = document.getElementById('tableBody');
-        tb.innerHTML = '';
-        var rows = allRows.slice().sort(function(a, b) {
-            var ka = (String(a[1]).indexOf('Unknown') !== -1) ? '0000' : String(a[1]);
-            var kb = (String(b[1]).indexOf('Unknown') !== -1) ? '0000' : String(b[1]);
-            return kb.localeCompare(ka);
+        hideCtxMenu();
+        selectedNums.clear();
+        anchorNum = null;
+        var dateKey = function(r) { return String(r[1]).indexOf('Unknown') !== -1 ? '0000' : String(r[1]); };
+        viewRows = allRows.filter(function(r) { return !q || r[0].indexOf(q) !== -1; }).sort(function(a, b) {
+            var ka = dateKey(a), kb = dateKey(b);
+            return ka < kb ? 1 : ka > kb ? -1 : 0;
         });
-
-        rows.forEach(function(r) {
-            var num = r[0], date = r[1];
-            if (q && num.indexOf(q) === -1) return;
-            var tr = document.createElement('tr');
-            tr.dataset.num = num;
-            var cls = [];
-            if (lastAdded.indexOf(num) !== -1) cls.push('row-new');
-            else if (String(date).indexOf('Unknown') !== -1) cls.push('row-unknown');
-            if (selectedNums.has(num)) cls.push('selected');
-            tr.className = cls.join(' ');
-            tr.innerHTML = '<td style="text-align:center; font-weight:bold; color:#1e293b;">' + num + '</td>' +
-                           '<td style="text-align:center; font-size:11px; color:#64748b;">' + date + '</td>' +
-                           '<td style="text-align:center;"><button class="btn btn-sm btn-outline-danger py-0 px-1" style="font-size:10.5px;" onclick="event.stopPropagation(); addToDel(\'' + num + '\')">Gỡ</button></td>';
-            tr.addEventListener('click', function(e) { toggleSelect(num, e); });
-            tr.addEventListener('contextmenu', function(e) {
-                e.preventDefault();
-                if (!selectedNums.has(num)) { selectedNums = new Set([num]); anchorNum = num; applySelectionClasses(); }
-                showCtxMenu(e.clientX, e.clientY);
-            });
-            tb.appendChild(tr);
-        });
+        drawRows(true);
+        updateSelection();
+        document.getElementById('tableWrap').dataset.empty = viewRows.length ? '' :
+            q ? 'Không tìm thấy số phù hợp' : 'Chưa có danh sách chặn';
+        document.getElementById('countLabel').textContent = viewRows.length + ' / ' + allRows.length + ' số đang chặn';
     }
+
+    function buildRow(r) {
+        var num = r[0], date = r[1];
+        var tr = document.createElement('tr');
+        tr.dataset.num = num;
+        if (lastAdded.indexOf(num) !== -1) tr.classList.add('row-new');
+        else if (String(date).indexOf('Unknown') !== -1) tr.classList.add('row-unknown');
+        if (selectedNums.has(num)) tr.classList.add('selected');
+        const numberCell = tr.insertCell(), dateCell = tr.insertCell(), actionCell = tr.insertCell();
+        numberCell.textContent = num;
+        dateCell.textContent = date === 'Unknown' ? 'Chưa rõ' : date;
+        const remove = document.createElement('button');
+        remove.className = 'btn btn-sm btn-outline-danger py-0 px-1';
+        remove.textContent = 'Gỡ';
+        remove.title = 'Đưa ' + num + ' vào ô gỡ';
+        remove.onclick = e => { e.stopPropagation(); addToDel(num); };
+        actionCell.appendChild(remove);
+        tr.addEventListener('click', function(e) { toggleSelect(num, e); });
+        tr.addEventListener('contextmenu', function(e) {
+            e.preventDefault();
+            if (!selectedNums.has(num)) { selectedNums = new Set([num]); anchorNum = num; applySelectionClasses(); }
+            showCtxMenu(e.clientX, e.clientY);
+        });
+        return tr;
+    }
+
+    function spacerRow(height) {
+        var tr = document.createElement('tr');
+        tr.className = 'row-spacer';
+        tr.setAttribute('aria-hidden', 'true');
+        var td = tr.insertCell();
+        td.colSpan = 3;
+        td.style.cssText = 'padding:0;border:0;height:' + height + 'px';
+        return tr;
+    }
+
+    // Danh sách có hàng nghìn số: dựng hết sẽ làm mở tab chậm, nên chỉ dựng dòng quanh vùng đang cuộn.
+    function drawRows(force) {
+        var wrap = document.getElementById('tableWrap');
+        var tb = document.getElementById('tableBody');
+        var sample = tb.querySelector('tr[data-num]');
+        var rowH = (sample && sample.getBoundingClientRect().height) || 28;
+        var visible = Math.ceil((wrap.clientHeight || 800) / rowH);
+        var first = Math.min(Math.floor(wrap.scrollTop / rowH), Math.max(0, viewRows.length - visible));
+        var last = Math.min(viewRows.length, first + visible);
+        if (!force && first >= drawnFrom && last <= drawnTo) return;
+        drawnFrom = Math.max(0, first - 40);
+        drawnTo = Math.min(viewRows.length, last + 40);
+        var frag = document.createDocumentFragment();
+        if (drawnFrom > 0) frag.appendChild(spacerRow(drawnFrom * rowH));
+        for (var i = drawnFrom; i < drawnTo; i++) frag.appendChild(buildRow(viewRows[i]));
+        if (drawnTo < viewRows.length) frag.appendChild(spacerRow((viewRows.length - drawnTo) * rowH));
+        tb.replaceChildren(frag);
+    }
+    document.getElementById('tableWrap').addEventListener('scroll', () => drawRows(false));
+    window.addEventListener('resize', () => drawRows(false));
+
+    function updateSelection() {
+        const btn = document.getElementById('queueSelected');
+        btn.disabled = isBusy || !selectedNums.size;
+        btn.textContent = 'Đưa vào ô gỡ (' + selectedNums.size + ')';
+    }
+
+    document.getElementById('tableWrap').addEventListener('keydown', e => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+            e.preventDefault();
+            selectedNums = new Set(viewRows.map(r => r[0]));
+            applySelectionClasses();
+        }
+    });
 
     function toggleSelect(num, e) {
         if (e.ctrlKey || e.metaKey) {
             if (selectedNums.has(num)) selectedNums.delete(num); else selectedNums.add(num);
             anchorNum = num;
         } else if (e.shiftKey && anchorNum !== null) {
-            var order = Array.prototype.map.call(document.querySelectorAll('#tableBody tr'), function(tr) { return tr.dataset.num; });
+            var order = viewRows.map(function(r) { return r[0]; });
             var i1 = order.indexOf(anchorNum), i2 = order.indexOf(num);
             if (i1 !== -1 && i2 !== -1) {
                 var lo = Math.min(i1, i2), hi = Math.max(i1, i2);
@@ -656,19 +726,21 @@
     }
 
     function applySelectionClasses() {
-        Array.prototype.forEach.call(document.querySelectorAll('#tableBody tr'), function(tr) {
+        updateSelection();
+        Array.prototype.forEach.call(document.querySelectorAll('#tableBody tr[data-num]'), function(tr) {
             if (selectedNums.has(tr.dataset.num)) tr.classList.add('selected');
             else tr.classList.remove('selected');
         });
     }
 
     function addToDel(num) {
+        if (isBusy) return;
         var box = document.getElementById('delBox');
         var lines = box.value.split('\n').map(function(s){return s.trim();}).filter(Boolean);
         if (lines.indexOf(num) === -1) {
             lines.push(num);
             box.value = lines.join('\n');
-            saveA2pState();
+            invalidatePlan();
         }
     }
 
@@ -683,7 +755,8 @@
     document.addEventListener('click', hideCtxMenu);
     document.addEventListener('scroll', hideCtxMenu, true);
     document.getElementById('ctxClose').onclick = hideCtxMenu;
-    document.getElementById('ctxRemove').onclick = function() {
+    document.getElementById('queueSelected').onclick = document.getElementById('ctxRemove').onclick = function() {
+        if (isBusy || !selectedNums.size) return;
         var del = document.getElementById('delBox');
         var existing = del.value.split('\n').map(function(s){return s.trim();}).filter(Boolean);
         var added = 0;
@@ -691,36 +764,27 @@
         del.value = existing.join('\n');
         a2pAppendLog('Đã thêm ' + added + ' số vào ô GỠ.');
         hideCtxMenu();
-        saveA2pState();
+        if (added) invalidatePlan();
+        selectedNums.clear();
+        anchorNum = null;
+        applySelectionClasses();
     };
 
     function a2pAppendLog(msg) {
-        var el = document.getElementById('logA');
-        if (el) {
-            var div = document.createElement('div');
-            div.textContent = '>>> ' + msg; 
-            div.className = 'log-info log-line';
-            el.appendChild(div); 
-            el.scrollTop = el.scrollHeight;
-            saveA2pState();
-        }
+        sshConsole.append({node: 'TSSN2D', msg, type: 'info'}, saveA2pState);
     }
 
     // --- ANALYZE ---
     function analyze() {
+        if (!canSend()) return;
         if (isBusy) { showToast('Đang chạy tác vụ khác, vui lòng đợi.', 'warning'); return; }
         if (!isFresh) {
-            showConfirm('Dữ liệu có thể đã cũ (chưa quét trong vài phút).\nBạn có muốn QUÉT LẠI trước không?', {
-                title: 'Cảnh báo dữ liệu Cache',
+            showConfirm('Danh sách chặn đã cũ. Quét lại để phân tích theo dữ liệu mới nhất?', {
+                title: 'Cần cập nhật danh sách',
                 type: 'warning',
-                okText: 'Quét lại trước',
-                cancelText: 'Vẫn phân tích',
-                onOk: function() {
-                    fetchData();
-                },
-                onCancel: function() {
-                    doEmitAnalyze();
-                }
+                okText: 'Quét lại',
+                cancelText: 'Để sau',
+                onOk: () => fetchData()
             });
             return;
         }
@@ -728,23 +792,30 @@
     }
 
     function doEmitAnalyze() {
+        if (isBusy || !canSend()) return;
+        invalidatePlan();
+        planRequest = createA2pJobId();
         document.getElementById('btnExecute').disabled = true;
         document.getElementById('report').textContent = 'Đang phân tích...';
         socket.emit('run_a2p_analyze', {
+            request_id: planRequest,
             add_text: document.getElementById('addBox').value,
             del_text: document.getElementById('delBox').value
         });
         saveA2pState();
     }
 
+    socket.on('disconnect', () => { if (!isBusy && planRequest) invalidatePlan('Mất kết nối. Hãy phân tích lại.'); });
     socket.on('a2p_plan', function(data) {
+        if (isBusy || !planRequest || data.request_id !== planRequest) return;
+        if (data.error) return invalidatePlan(data.error, 'error');
         var reportEl = document.getElementById('report');
         if (data.conflict_removed && data.conflict_removed.length) {
             var cr = data.conflict_removed;
             var msg = '🔍 Phát hiện ' + cr.length + ' số vừa ở ô THÊM vừa ở ô GỠ:\n' +
                       cr.slice(0, 10).join('\n') + (cr.length > 10 ? '\n... và ' + (cr.length - 10) + ' số khác.' : '') +
-                      '\n\nĐã ưu tiên GỠ và bỏ các số này khỏi ô THÊM. Bạn có muốn tiếp tục?';
-            
+                      '\n\nKế hoạch sẽ ưu tiên GỠ các số này. Bạn có muốn tiếp tục?';
+
             showConfirm(msg, {
                 title: 'Phát hiện số trùng lặp THÊM/GỠ',
                 type: 'warning',
@@ -767,12 +838,14 @@
     });
 
     function applyPlanData(data) {
+        if (!planRequest || planRequest !== data.request_id || isBusy) return;
+        planBalance = data.rebalanced || [];
         var reportEl = document.getElementById('report');
         planAdd = data.final_add || [];
         planDel = data.final_del || [];
 
         if (data.all_safe) {
-            reportEl.textContent = '✅ AN TOÀN TUYỆT ĐỐI: Bạn nhập ' + data.input_add_count + ' số, tất cả ĐÃ ĐƯỢC CHẶN từ trước.';
+            reportEl.textContent = 'Bạn nhập ' + data.input_add_count + ' số, tất cả ĐÃ ĐƯỢC CHẶN từ trước.';
             reportEl.className = 'status-alert-box mb-2';
             reportEl.style.backgroundColor = '#ecfdf5';
             reportEl.style.borderColor = '#a7f3d0';
@@ -782,7 +855,7 @@
             return;
         }
 
-        if (planDel.length) document.getElementById('delBox').value = planDel.join('\n');
+
         if (!data.can_execute) {
             reportEl.textContent = (data.report ? data.report + '\n\n' : '') + '✅ Không có lệnh mới cần chạy.';
             reportEl.className = 'status-alert-box mb-2';
@@ -795,32 +868,42 @@
         reportEl.style.backgroundColor = '#f0f9ff';
         reportEl.style.borderColor = '#bae6fd';
         reportEl.style.color = '#0369a1';
-        document.getElementById('btnExecute').disabled = false;
+        if (planBalance.length) reportEl.textContent += '\nTự bù gỡ: ' + planBalance.join(', ');
+        document.getElementById('btnExecute').disabled = !isFresh;
+        if (!isFresh) reportEl.textContent += '\nDữ liệu cũ. Quét lại trước khi thực thi.';
         saveA2pState();
     }
 
     // --- EXECUTE ---
     function execute() {
+        if (isBusy || !isFresh || !canSend()) return;
+        const requestId = planRequest;
         if (!planAdd.length && !planDel.length) { 
             showToast('Chưa có kế hoạch. Hãy bấm Phân tích trước.', 'warning'); 
             return; 
         }
-        
+
         var confirmMsg = 'Chạy chặn/gỡ trên TSSN2D?\n• THÊM: ' + planAdd.length + ' số\n• XÓA: ' + planDel.length + ' số';
+        if (planBalance.length) confirmMsg += '\nTrong đó tự bù gỡ ' + planBalance.length + ' số: ' +
+            planBalance.slice(0, 10).join(', ') + (planBalance.length > 10 ? '…' : '');
         showConfirm(confirmMsg, {
             title: 'Xác nhận thực thi Chặn/Gỡ',
             type: 'warning',
             isDanger: true,
             okText: 'Tiến hành chạy',
             onOk: function() {
+                if (!canSend() || isBusy || !isFresh || !requestId || requestId !== planRequest) return;
                 lastAdded = planAdd.slice();
                 activeA2pJobId = createA2pJobId();
                 activeA2pJobSeq = 0;
                 activeA2pJobType = 'a2p_execute';
+                sshConsole.begin(activeA2pJobId, activeA2pJobType);
                 setBusy(true);
                 document.getElementById('report').textContent = 'Đang thực thi...';
                 socket.emit('execute_a2p', {
                     job_id: activeA2pJobId,
+                    add_text: document.getElementById('addBox').value,
+                    del_text: document.getElementById('delBox').value,
                     final_add: planAdd,
                     final_del: planDel
                 });
@@ -833,6 +916,8 @@
         if (!acceptA2pJobEvent(data)) return;
         activeA2pJobId = null;
         activeA2pJobType = null;
+        sshConsole.finish(data.ok, data.warning ? 'Cần kiểm tra lịch sử' :
+            data.ok ? 'Đã thực thi chặn / gỡ' : 'Chặn / gỡ chưa hoàn tất', data.warning);
         if (data.ok) {
             var added = data.added || [], deleted = data.deleted || [];
             var fmtList = function(arr) {
@@ -844,9 +929,9 @@
                           'Chi tiết lệnh + output xem ở SSH Console (phía trên dòng "QUÉT LẠI DANH SÁCH").\n' +
                           'Hệ thống đang quét lại danh sách...';
             a2pAppendLog('KẾT QUẢ THỰC THI: THÊM ' + added.length + ' số, GỠ ' + deleted.length + ' số.');
-            showAlert(summary, {
-                title: 'Thực thi thành công',
-                type: 'success'
+            showAlert(data.warning ? data.warning + '\n\n' + summary : summary, {
+                title: data.warning ? 'Cần kiểm tra lịch sử' : 'Thực thi thành công',
+                type: data.warning ? 'warning' : 'success'
             });
             document.getElementById('addBox').value = '';
             document.getElementById('delBox').value = '';
@@ -855,24 +940,28 @@
             sessionStorage.removeItem(A2P_STATE_KEY);
             fetchData(true);
         } else {
-            showAlert('Thực thi thất bại hoặc bị dừng. Vui lòng xem console.', {
+            showAlert(data.error || 'Thực thi thất bại hoặc bị dừng. Vui lòng xem console.', {
                 title: 'Thực thi thất bại',
                 type: 'error'
             });
             setBusy(false);
-            document.getElementById('btnExecute').disabled = false;
+            lastAdded = [];
+            markStale();
             saveA2pState();
         }
     }
     socket.on('a2p_finished', handleA2pFinished);
 
     function stopTask() {
+        const job = activeA2pJobId;
         showConfirm('Bạn có chắc chắn muốn DỪNG ngay lập tức tác vụ A2P?', {
             title: 'Dừng tiến trình A2P',
             type: 'error',
             isDanger: true,
             okText: 'Dừng ngay',
             onOk: function() {
+                if (!job || job !== activeA2pJobId || !canSend()) return;
+                sshConsole.stopping();
                 socket.emit('stop_a2p', { job_id: activeA2pJobId });
                 showToast('Đã gửi tín hiệu dừng tác vụ', 'warning');
                 saveA2pState();
@@ -882,6 +971,7 @@
 
     // Khôi phục trạng thái A2P khi mở tab
     restoreA2pState();
+    updateInputCounts();
     resumeActiveA2pJob();
     window.addEventListener('beforeunload', saveA2pState);
 </script>

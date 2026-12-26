@@ -1,0 +1,73 @@
+{# Shared console for routing, emergency routing and A2P. #}
+{% set single = request.endpoint == 'a2p' %}
+{% set emergency = request.endpoint == 'uctt' %}
+{% set panes = [('A', 'TSSN2D', '')] if single else [('C','TSSE2C','10.202.47.54'), ('D','TSSE2D','10.202.49.54')] %}
+{% macro icon(path, size=15) -%}
+<svg aria-hidden="true" width="{{ size }}" height="{{ size }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{{ path }}"/></svg>
+{%- endmacro %}
+<section class="terminal-container" id="sshConsole" aria-label="Nhật ký SSH">
+    <div class="terminal-top-header">
+        <div class="terminal-title">
+            {{ icon('M4 5l7 7-7 7M13 19h8', 18) }}
+            SSH Console
+            {% if emergency %}<span id="ucttConsoleTitle">RC 113</span>{% endif %}
+        </div>
+        {% if not single %}
+        <div class="terminal-tabs" role="group" aria-label="Chọn node hiển thị">
+            {% for key, label in [('split','Cả hai'), ('C','TSSE2C'), ('D','TSSE2D')] %}
+            <button type="button" class="term-tab-btn{{ ' active' if loop.first }}" id="btnTerm{{ 'Split' if loop.first else key }}"
+                    onclick="switchTermView('{{ key }}')">{{ label }}</button>
+            {% endfor %}
+        </div>
+        {% endif %}
+        <button type="button" id="sshExpand" class="ssh-icon" title="Phóng to nhật ký" aria-label="Phóng to nhật ký" aria-pressed="false">
+            {{ icon('M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6') }}
+            {{ icon('M9 3v6H3M21 9h-6V3M15 21v-6h6M3 15h6v6') }}
+        </button>
+    </div>
+    <div class="ssh-controls">
+        <label class="ssh-search">
+            {{ icon('M16 16l5 5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0') }}
+            <input id="sshFind" type="search" autocomplete="off" spellcheck="false"
+                   placeholder="Tìm trong log…" aria-label="Tìm trong nhật ký">
+        </label>
+        <select id="sshKind" aria-label="Loại nhật ký">
+            <option value="all">Tất cả log</option>
+            <option value="cmd">Lệnh gửi</option>
+            <option value="raw">Phản hồi</option>
+            <option value="issue">Lỗi và cảnh báo</option>
+        </select>
+        <button type="button" id="sshFollow" aria-pressed="true">
+            {{ icon('M5 4l7 7 7-7M5 12l7 7 7-7') }}<span>Tự cuộn</span>
+        </button>
+    </div>
+    <div class="terminal-views-wrapper">
+        {% for key, name, address in panes %}
+        <section class="terminal-split-box" id="boxTerm{{ key }}" data-node="{{ name }}" aria-label="{{ name }}">
+            <div class="node-sub-head">
+                <strong>{{ name }}</strong><span class="ssh-address">{{ address }}</span>
+                <span class="node-state"></span>
+                <span class="ssh-count"></span>
+                <button type="button" class="ssh-icon ssh-copy" title="Sao chép log đang hiển thị của {{ name }}" aria-label="Sao chép log {{ name }}">
+                    {{ icon('M9 9h12v12H9zM15 5V3H3v12h2') }}
+                </button>
+                <button type="button" class="ssh-icon ssh-clear" title="Xóa nhật ký {{ name }}" aria-label="Xóa nhật ký {{ name }}">
+                    {{ icon('M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7') }}
+                </button>
+            </div>
+            <div id="log{{ key }}" class="terminal-output" tabindex="0" aria-label="Nhật ký {{ name }}"></div>
+            <div class="ssh-placeholder" aria-hidden="true">
+                {{ icon('M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM7 9l3 3-3 3M13 15h4', 26) }}
+                <span>Chưa có nhật ký</span>
+            </div>
+        </section>
+        {% endfor %}
+    </div>
+    <div class="ssh-status" data-tone="idle">
+        <span class="ssh-signal"></span>
+        <span id="sshStatus" role="status">Chưa có tác vụ</span>
+        <span id="sshClock"></span>
+        <button type="button" id="sshStop" hidden>Dừng tác vụ</button>
+    </div>
+</section>
+<script src="{{ url_for('static', filename='js/ssh_console.js') }}"></script>
